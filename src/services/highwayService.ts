@@ -1,4 +1,4 @@
-import * as turf from '@turf/turf';
+import { buffer, circle, featureCollection, lineString, point, pointToLineDistance, union } from '@turf/turf';
 import {
   HighwayDataset,
   HighwayDatasetMetadata,
@@ -296,31 +296,64 @@ out skel qt;`;
     });
   }
 
+  // Precompute ramp LineStrings and bounding boxes once to avoid O(J*R) allocations and Turf calls
+  const rampIndex = rampFeatures.map((rFeature) => {
+    const coords = rFeature.geometry.coordinates;
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    for (const c of coords) {
+      if (c[0] < minLng) minLng = c[0];
+      if (c[0] > maxLng) maxLng = c[0];
+      if (c[1] < minLat) minLat = c[1];
+      if (c[1] > maxLat) maxLat = c[1];
+    }
+    return {
+      line: lineString(coords),
+      minLng,
+      minLat,
+      maxLng,
+      maxLat,
+    };
+  });
+
   // Precompute Areas
   const areaFeatures: HighwayAreaFeature[] = [];
+  const latMarginDeg = 0.008; // ~0.89 km (> 0.65 km threshold)
+  const lngMarginDeg = 0.012; // ~0.89 km at mid-latitudes
+
   for (const jFeature of junctionFeatures) {
-    const jPt = turf.point(jFeature.geometry.coordinates);
+    const [jLng, jLat] = jFeature.geometry.coordinates;
+    const jPt = point(jFeature.geometry.coordinates);
     const nearbyRampLines: any[] = [];
 
-    for (const rFeature of rampFeatures) {
+    for (const r of rampIndex) {
+      if (
+        jLng < r.minLng - lngMarginDeg ||
+        jLng > r.maxLng + lngMarginDeg ||
+        jLat < r.minLat - latMarginDeg ||
+        jLat > r.maxLat + latMarginDeg
+      ) {
+        continue;
+      }
       try {
-        const line = turf.lineString(rFeature.geometry.coordinates);
-        const dist = turf.pointToLineDistance(jPt, line, { units: 'kilometers' });
+        const dist = pointToLineDistance(jPt, r.line, { units: 'kilometers' });
         if (dist <= 0.65) {
-          nearbyRampLines.push(line);
+          nearbyRampLines.push(r.line);
         }
       } catch {}
     }
 
     if (nearbyRampLines.length > 0) {
       try {
-        const fc = turf.featureCollection(nearbyRampLines);
-        const buffered = turf.buffer(fc, 0.07, { units: 'kilometers' });
+        const fc = featureCollection(nearbyRampLines);
+        const buffered = buffer(fc, 0.07, { units: 'kilometers' });
         if (buffered && buffered.features && buffered.features.length > 0) {
           let mergedPoly = buffered.features[0];
           if (buffered.features.length > 1) {
             try {
-              const unioned = turf.union(buffered);
+              const unioned = union(buffered as any);
               if (unioned) mergedPoly = unioned;
             } catch {
               mergedPoly = buffered.features[0];
@@ -342,7 +375,7 @@ out skel qt;`;
       } catch {}
     } else {
       try {
-        const circ = turf.circle(jPt, 0.2, { steps: 24, units: 'kilometers' });
+        const circ = circle(jPt, 0.2, { steps: 24, units: 'kilometers' });
         areaFeatures.push({
           type: 'Feature',
           id: `area-${jFeature.properties.id}`,

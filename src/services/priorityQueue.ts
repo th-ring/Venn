@@ -34,42 +34,49 @@ export class PriorityQueue<T> {
   }
 
   private bubbleUp(index: number): void {
+    const heap = this.heap;
+    const compare = this.compare;
+    const item = heap[index];
     while (index > 0) {
       const parentIndex = (index - 1) >> 1;
-      if (this.compare(this.heap[index], this.heap[parentIndex]) < 0) {
-        const temp = this.heap[index];
-        this.heap[index] = this.heap[parentIndex];
-        this.heap[parentIndex] = temp;
+      const parent = heap[parentIndex];
+      if (compare(item, parent) < 0) {
+        heap[index] = parent;
         index = parentIndex;
       } else {
         break;
       }
     }
+    heap[index] = item;
   }
 
   private bubbleDown(index: number): void {
-    const length = this.heap.length;
+    const heap = this.heap;
+    const compare = this.compare;
+    const length = heap.length;
+    const item = heap[index];
     while (true) {
       const leftIndex = (index << 1) + 1;
+      if (leftIndex >= length) break;
       const rightIndex = leftIndex + 1;
-      let smallest = index;
+      let smallestIdx = leftIndex;
+      let smallestVal = heap[leftIndex];
 
-      if (leftIndex < length && this.compare(this.heap[leftIndex], this.heap[smallest]) < 0) {
-        smallest = leftIndex;
+      if (rightIndex < length) {
+        const rightVal = heap[rightIndex];
+        if (compare(rightVal, smallestVal) < 0) {
+          smallestIdx = rightIndex;
+          smallestVal = rightVal;
+        }
       }
 
-      if (rightIndex < length && this.compare(this.heap[rightIndex], this.heap[smallest]) < 0) {
-        smallest = rightIndex;
-      }
-
-      if (smallest !== index) {
-        const temp = this.heap[index];
-        this.heap[index] = this.heap[smallest];
-        this.heap[smallest] = temp;
-        index = smallest;
+      if (compare(smallestVal, item) < 0) {
+        heap[index] = smallestVal;
+        index = smallestIdx;
       } else {
         break;
       }
     }
+    heap[index] = item;
   }
 }

@@ -1,4 +1,4 @@
-import * as turf from '@turf/turf';
+import { cleanCoords, destination, point, polygon } from '@turf/turf';
 import {
   PersonProfile,
   CommuteSchedule,
@@ -863,25 +863,39 @@ function generateCalibratedIsochrone(
 
     // Project [lng, lat] from center along bearing
     const bearingDeg = (angle * 180) / Math.PI;
-    const originPoint = turf.point([lng, lat]);
-    const destination = turf.destination(originPoint, rayDistanceKm, bearingDeg, { units: 'kilometers' });
+    const originPoint = point([lng, lat]);
+    const dest = destination(originPoint, rayDistanceKm, bearingDeg, { units: 'kilometers' });
 
-    coordinates.push(destination.geometry.coordinates as [number, number]);
+    coordinates.push(dest.geometry.coordinates as [number, number]);
   }
 
   // Close the polygon loop
   coordinates.push(coordinates[0]);
 
-  let polygon = turf.polygon([coordinates]);
+  let poly = polygon([coordinates]);
 
   // Clean and smooth coordinates using turf
   try {
-    polygon = turf.cleanCoords(polygon);
+    poly = cleanCoords(poly);
   } catch {
     // Keep original if cleanCoords fails
   }
 
-  return polygon;
+  return poly;
+}
+
+const EARTH_RADIUS_KM = 6371.0088;
+const DEG_TO_RAD = Math.PI / 180;
+
+function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * DEG_TO_RAD;
+  const dLon = (lng2 - lng1) * DEG_TO_RAD;
+  const rLat1 = lat1 * DEG_TO_RAD;
+  const rLat2 = lat2 * DEG_TO_RAD;
+  const sinDLat = Math.sin(dLat * 0.5);
+  const sinDLon = Math.sin(dLon * 0.5);
+  const a = sinDLat * sinDLat + sinDLon * sinDLon * Math.cos(rLat1) * Math.cos(rLat2);
+  return 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * EARTH_RADIUS_KM;
 }
 
 /**
@@ -898,9 +912,7 @@ export function estimateCommuteTime(
   maxWalkFromStationMin = 5,
   transitModes?: TransitSubMode[]
 ): { travelTimeMinutes: number; distanceKm: number; details?: CommuteRouteDetails } {
-  const from = turf.point([origin.lng, origin.lat]);
-  const to = turf.point([destination.lng, destination.lat]);
-  const straightDistKm = turf.distance(from, to, { units: 'kilometers' });
+  const straightDistKm = haversineDistanceKm(origin.lat, origin.lng, destination.lat, destination.lng);
 
   const liveTraffic = schedule.options?.liveTraffic ?? false;
   const isRushHour =

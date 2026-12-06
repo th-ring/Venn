@@ -1,9 +1,68 @@
-import * as turf from '@turf/turf';
+import {
+  area,
+  booleanPointInPolygon,
+  distance,
+  feature,
+  featureCollection,
+  intersect,
+  point,
+  pointOnFeature,
+} from '@turf/turf';
 import type { PersonProfile, FallbackSuggestion } from '../types.ts';
+
+type BBox = [number, number, number, number];
+const geometryBboxCache = new WeakMap<GeoJSON.Geometry, BBox>();
+
+function computeBboxFromGeometry(geom: GeoJSON.Geometry): BBox | null {
+  const cached = geometryBboxCache.get(geom);
+  if (cached) return cached;
+
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+
+  const visitRing = (ring: number[][]) => {
+    for (let i = 0; i < ring.length; i++) {
+      const c = ring[i];
+      if (c[0] < minLng) minLng = c[0];
+      if (c[0] > maxLng) maxLng = c[0];
+      if (c[1] < minLat) minLat = c[1];
+      if (c[1] > maxLat) maxLat = c[1];
+    }
+  };
+
+  const visitGeom = (g: GeoJSON.Geometry) => {
+    if (g.type === 'Polygon') {
+      if (g.coordinates[0]) visitRing(g.coordinates[0]);
+    } else if (g.type === 'MultiPolygon') {
+      for (let i = 0; i < g.coordinates.length; i++) {
+        if (g.coordinates[i][0]) visitRing(g.coordinates[i][0]);
+      }
+    } else if (g.type === 'GeometryCollection') {
+      for (let i = 0; i < g.geometries.length; i++) {
+        visitGeom(g.geometries[i]);
+      }
+    } else if (g.type === 'Point') {
+      const c = g.coordinates;
+      if (c[0] < minLng) minLng = c[0];
+      if (c[0] > maxLng) maxLng = c[0];
+      if (c[1] < minLat) minLat = c[1];
+      if (c[1] > maxLat) maxLat = c[1];
+    }
+  };
+
+  visitGeom(geom);
+  if (minLng > maxLng || minLat > maxLat) return null;
+
+  const bbox: BBox = [minLng, minLat, maxLng, maxLat];
+  geometryBboxCache.set(geom, bbox);
+  return bbox;
+}
 
 /**
  * Calculates the intersection of an array of GeoJSON Polygons or MultiPolygons.
- * Uses Turf v7 FeatureCollection multi-intersection with robust pairwise fallback.
+ * Uses fast AABB pre-filtering and Turf v7 FeatureCollection multi-intersection with pairwise fallback.
  */
 export function calculateMultiIntersection(
   polygons: Array<GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>>
@@ -11,10 +70,30 @@ export function calculateMultiIntersection(
   if (!polygons || polygons.length === 0) return null;
   if (polygons.length === 1) return polygons[0];
 
+  // Fast O(N) bounding-box intersection check before expensive polygon boolean ops
+  let commonMinLng = -Infinity;
+  let commonMinLat = -Infinity;
+  let commonMaxLng = Infinity;
+  let commonMaxLat = Infinity;
+
+  for (let i = 0; i < polygons.length; i++) {
+    const geom = polygons[i]?.geometry;
+    if (!geom) return null;
+    const b = computeBboxFromGeometry(geom);
+    if (!b) return null;
+    if (b[0] > commonMinLng) commonMinLng = b[0];
+    if (b[1] > commonMinLat) commonMinLat = b[1];
+    if (b[2] < commonMaxLng) commonMaxLng = b[2];
+    if (b[3] < commonMaxLat) commonMaxLat = b[3];
+    if (commonMinLng > commonMaxLng || commonMinLat > commonMaxLat) {
+      return null;
+    }
+  }
+
   // Turf v7 fast path: intersect all features at once via FeatureCollection
   try {
-    const fc = turf.featureCollection(polygons);
-    const intersected = turf.intersect(fc);
+    const fc = featureCollection(polygons);
+    const intersected = intersect(fc);
     if (!intersected || !intersected.geometry) {
       return null;
     }
@@ -32,7 +111,7 @@ export function calculateMultiIntersection(
           currentResult as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>,
           nextPoly,
         ];
-        const step = turf.intersect(turf.featureCollection(pair));
+        const step = intersect(featureCollection(pair));
         if (!step || !step.geometry) {
           return null;
         }
@@ -84,11 +163,11 @@ export function fillPolygonHoles<T extends GeoJSON.Feature<GeoJSON.Polygon | Geo
  * Calculates the area in square kilometers of a GeoJSON feature
  */
 export function calculateAreaKm2(
-  feature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
+  polyFeature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
 ): number {
-  if (!feature) return 0;
+  if (!polyFeature) return 0;
   try {
-    const areaM2 = turf.area(feature);
+    const areaM2 = area(polyFeature);
     return Math.round((areaM2 / 1_000_000) * 100) / 100;
   } catch {
     return 0;
@@ -96,23 +175,36 @@ export function calculateAreaKm2(
 }
 
 /**
- * Checks if a coordinate [lng, lat] is inside a polygon or multipolygon
+ * Checks if a coordinate [lng, lat] is inside a polygon or multipolygon.
+ * Uses cached AABB pre-check before running Turf booleanPointInPolygon.
  */
 export function isPointInPolygon(
   coord: [number, number], // [lng, lat]
   polygonFeature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
 ): boolean {
-  if (!polygonFeature) return false;
+  if (!polygonFeature || !polygonFeature.geometry) return false;
   try {
-    const pt = turf.point(coord);
     const geom = polygonFeature.geometry;
+    const bbox = computeBboxFromGeometry(geom);
+    if (bbox) {
+      const lng = coord[0];
+      const lat = coord[1];
+      if (lng < bbox[0] || lng > bbox[2] || lat < bbox[1] || lat > bbox[3]) {
+        return false;
+      }
+    }
+
     if (geom.type === 'Polygon' || geom.type === 'MultiPolygon') {
-      return turf.booleanPointInPolygon(pt, polygonFeature as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
+      return booleanPointInPolygon(coord, polygonFeature as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>);
     }
     if (geom.type === 'GeometryCollection') {
       for (const g of geom.geometries) {
         if (g.type === 'Polygon' || g.type === 'MultiPolygon') {
-          if (turf.booleanPointInPolygon(pt, turf.feature(g) as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>)) {
+          const subBbox = computeBboxFromGeometry(g);
+          if (subBbox && (coord[0] < subBbox[0] || coord[0] > subBbox[2] || coord[1] < subBbox[1] || coord[1] > subBbox[3])) {
+            continue;
+          }
+          if (booleanPointInPolygon(coord, feature(g) as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>)) {
             return true;
           }
         }
@@ -128,21 +220,21 @@ export function isPointInPolygon(
  * Calculates distance in kilometers between two coords
  */
 export function calculateDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const from = turf.point([lng1, lat1]);
-  const to = turf.point([lng2, lat2]);
-  return Math.round(turf.distance(from, to, { units: 'kilometers' }) * 10) / 10;
+  const from = point([lng1, lat1]);
+  const to = point([lng2, lat2]);
+  return Math.round(distance(from, to, { units: 'kilometers' }) * 10) / 10;
 }
 
 /**
  * Calculates a representative interior center point for a polygon or multipolygon.
- * Uses turf.pointOnFeature to ensure the coordinate is guaranteed to lie inside the feature.
+ * Uses pointOnFeature to ensure the coordinate is guaranteed to lie inside the feature.
  */
 export function getPolygonCenter(
-  feature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
+  polyFeature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
 ): [number, number] | null {
-  if (!feature || !feature.geometry) return null;
+  if (!polyFeature || !polyFeature.geometry) return null;
   try {
-    const pt = turf.pointOnFeature(feature as any);
+    const pt = pointOnFeature(polyFeature as any);
     if (pt && pt.geometry && pt.geometry.coordinates) {
       return [pt.geometry.coordinates[0], pt.geometry.coordinates[1]]; // [lng, lat]
     }
@@ -157,44 +249,58 @@ export function getPolygonCenter(
  * of the polygon feature to evaluate travel time spread (min, max, spread) across the area.
  */
 export function samplePolygonPoints(
-  feature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null,
+  polyFeature: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null,
   maxPoints = 20
 ): Array<[number, number]> {
-  if (!feature || !feature.geometry) return [];
+  if (!polyFeature || !polyFeature.geometry) return [];
   const points: Array<[number, number]> = [];
 
   try {
-    const center = getPolygonCenter(feature);
+    const center = getPolygonCenter(polyFeature);
     if (center) {
       points.push(center);
     }
 
-    const rawCoords: Array<[number, number]> = [];
+    const outerRings: GeoJSON.Position[][] = [];
+    let totalVertices = 0;
 
-    const extractCoords = (geom: GeoJSON.Geometry) => {
+    const collectRings = (geom: GeoJSON.Geometry) => {
       if (geom.type === 'Polygon') {
-        const poly = geom as GeoJSON.Polygon;
-        if (poly.coordinates[0]) {
-          poly.coordinates[0].forEach((c) => rawCoords.push([c[0], c[1]]));
+        const ring = geom.coordinates[0];
+        if (ring && ring.length > 0) {
+          outerRings.push(ring);
+          totalVertices += ring.length;
         }
       } else if (geom.type === 'MultiPolygon') {
-        const multi = geom as GeoJSON.MultiPolygon;
-        multi.coordinates.forEach((poly) => {
-          if (poly[0]) {
-            poly[0].forEach((c) => rawCoords.push([c[0], c[1]]));
+        for (let i = 0; i < geom.coordinates.length; i++) {
+          const ring = geom.coordinates[i][0];
+          if (ring && ring.length > 0) {
+            outerRings.push(ring);
+            totalVertices += ring.length;
           }
-        });
+        }
       } else if (geom.type === 'GeometryCollection') {
-        geom.geometries.forEach(extractCoords);
+        for (let i = 0; i < geom.geometries.length; i++) {
+          collectRings(geom.geometries[i]);
+        }
       }
     };
 
-    extractCoords(feature.geometry);
+    collectRings(polyFeature.geometry);
 
-    if (rawCoords.length > 0) {
-      const step = Math.max(1, Math.floor(rawCoords.length / Math.max(1, maxPoints - 1)));
-      for (let i = 0; i < rawCoords.length && points.length < maxPoints; i += step) {
-        points.push(rawCoords[i]);
+    if (totalVertices > 0 && points.length < maxPoints) {
+      const step = Math.max(1, Math.floor(totalVertices / Math.max(1, maxPoints - 1)));
+      let globalIdx = 0;
+      let nextTarget = 0;
+
+      for (let r = 0; r < outerRings.length && points.length < maxPoints; r++) {
+        const ring = outerRings[r];
+        while (nextTarget - globalIdx < ring.length && points.length < maxPoints) {
+          const c = ring[nextTarget - globalIdx];
+          points.push([c[0], c[1]]);
+          nextTarget += step;
+        }
+        globalIdx += ring.length;
       }
     }
   } catch (err) {

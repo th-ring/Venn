@@ -4,7 +4,7 @@
  * Provides 0 ms latency, 100% offline, barrier-aware pedestrian contours.
  */
 
-import * as turf from '@turf/turf';
+import { polygon, transformScale } from '@turf/turf';
 import type { StationWalkshedDataset, StationWalkshedContours } from '../types.ts';
 import { resolveAssetUrl } from '../utils/assetUrl.ts';
 
@@ -156,10 +156,13 @@ export function getStationWalkshedPolygon(
   const scale = Math.max(0.05, Math.min(timeRatio * speedRatio, 4.0));
 
   try {
-    const basePolygon = turf.polygon([contourCoords]);
-    const scaled = turf.transformScale(basePolygon, scale, {
-      origin: [stationLng, stationLat],
-    });
+    const basePolygon = polygon([contourCoords]);
+    const scaled =
+      Math.abs(scale - 1) < 1e-6
+        ? basePolygon
+        : transformScale(basePolygon, scale, {
+            origin: [stationLng, stationLat],
+          });
 
     scaled.properties = {
       source: 'precomputed_walkshed',

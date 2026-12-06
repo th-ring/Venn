@@ -14,6 +14,20 @@ const STORE_SETTINGS = 'settings';
 const KEY_ACTIVE_REGION = 'active_region_id';
 const MAX_CACHED_REGIONS = 4;
 
+function toStringArray(arr: any, fallback: string[]): string[] {
+  if (!Array.isArray(arr)) return fallback;
+  for (let i = 0; i < arr.length; i++) {
+    if (typeof arr[i] !== 'string') {
+      const out: string[] = [];
+      for (let j = 0; j < arr.length; j++) {
+        if (typeof arr[j] === 'string') out.push(arr[j]);
+      }
+      return out;
+    }
+  }
+  return arr;
+}
+
 /**
  * Validates external or stored TransitRegion data against structural and coordinate constraints.
  */
@@ -35,6 +49,7 @@ export function validateTransitRegion(raw: any): TransitRegion | null {
   }
 
   const validStations: TransitStation[] = [];
+  const stationIdSet = new Set<string>();
   for (const s of raw.stations) {
     if (
       !s ||
@@ -52,17 +67,18 @@ export function validateTransitRegion(raw: any): TransitRegion | null {
     ) {
       return null;
     }
+    const stationId = s.id.trim();
+    stationIdSet.add(stationId);
     validStations.push({
-      id: s.id.trim(),
+      id: stationId,
       name: s.name.trim(),
       lat: s.lat,
       lng: s.lng,
-      lines: Array.isArray(s.lines) ? s.lines.filter((l: any) => typeof l === 'string') : [],
-      types: Array.isArray(s.types) ? s.types.filter((t: any) => typeof t === 'string') : ['ubahn'],
+      lines: toStringArray(s.lines, []),
+      types: toStringArray(s.types, ['ubahn']) as TransitStation['types'],
     });
   }
 
-  const stationIdSet = new Set(validStations.map((s) => s.id));
   const validConnections: TransitConnection[] = [];
   for (const c of raw.connections) {
     if (
@@ -79,8 +95,14 @@ export function validateTransitRegion(raw: any): TransitRegion | null {
     }
     let tph: [number, number, number, number, number] | undefined = undefined;
     if (Array.isArray(c.tph) && c.tph.length === 5) {
-      const allValid = c.tph.every((n: any) => typeof n === 'number' && !isNaN(n) && n >= 0);
-      if (allValid) {
+      const t0 = c.tph[0], t1 = c.tph[1], t2 = c.tph[2], t3 = c.tph[3], t4 = c.tph[4];
+      if (
+        typeof t0 === 'number' && !isNaN(t0) && t0 >= 0 &&
+        typeof t1 === 'number' && !isNaN(t1) && t1 >= 0 &&
+        typeof t2 === 'number' && !isNaN(t2) && t2 >= 0 &&
+        typeof t3 === 'number' && !isNaN(t3) && t3 >= 0 &&
+        typeof t4 === 'number' && !isNaN(t4) && t4 >= 0
+      ) {
         tph = c.tph as [number, number, number, number, number];
       }
     }
@@ -89,7 +111,7 @@ export function validateTransitRegion(raw: any): TransitRegion | null {
       from: c.from,
       to: c.to,
       minutes: Math.max(0.2, c.minutes),
-      lines: Array.isArray(c.lines) ? c.lines.filter((l: any) => typeof l === 'string') : [],
+      lines: toStringArray(c.lines, []),
       type: typeof c.type === 'string' ? c.type : 'ubahn',
       tph,
     });

@@ -1,4 +1,4 @@
-import * as turf from '@turf/turf';
+import { booleanIntersects, difference, featureCollection, polygon } from '@turf/turf';
 
 /**
  * Realistic Non-Residential Exclusion Zones (Agricultural Fields, Dense Forests,
@@ -152,13 +152,79 @@ export const EXCLUSION_ZONES_COORDINATES: [number, number][][] = [
   ],
 ];
 
-// Pre-compiled exclusion polygon features for high-performance spatial subtraction
-let cachedExclusionFeatures: Array<GeoJSON.Feature<GeoJSON.Polygon>> | null = null;
+interface ExclusionEntry {
+  feature: GeoJSON.Feature<GeoJSON.Polygon>;
+  bbox: [number, number, number, number];
+}
 
-function getExclusionFeatures(): Array<GeoJSON.Feature<GeoJSON.Polygon>> {
-  if (cachedExclusionFeatures) return cachedExclusionFeatures;
-  cachedExclusionFeatures = EXCLUSION_ZONES_COORDINATES.map((coords) => turf.polygon([coords]));
-  return cachedExclusionFeatures;
+// Pre-compiled exclusion polygon features and AABBs for high-performance spatial subtraction
+let cachedExclusionEntries: ExclusionEntry[] | null = null;
+
+function computeRingBbox(coords: number[][]): [number, number, number, number] {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (let i = 0; i < coords.length; i++) {
+    const x = coords[i][0];
+    const y = coords[i][1];
+    if (x < minLng) minLng = x;
+    if (x > maxLng) maxLng = x;
+    if (y < minLat) minLat = y;
+    if (y > maxLat) maxLat = y;
+  }
+  return [minLng, minLat, maxLng, maxLat];
+}
+
+function computeGeomBbox(geom: GeoJSON.Geometry): [number, number, number, number] | null {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+
+  const visitRing = (ring: number[][]) => {
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i][0];
+      const y = ring[i][1];
+      if (x < minLng) minLng = x;
+      if (x > maxLng) maxLng = x;
+      if (y < minLat) minLat = y;
+      if (y > maxLat) maxLat = y;
+    }
+  };
+
+  if (geom.type === 'Polygon') {
+    if (geom.coordinates[0]) visitRing(geom.coordinates[0]);
+  } else if (geom.type === 'MultiPolygon') {
+    for (const polyCoords of geom.coordinates) {
+      if (polyCoords[0]) visitRing(polyCoords[0]);
+    }
+  } else if (geom.type === 'GeometryCollection') {
+    for (const g of geom.geometries) {
+      const sub = computeGeomBbox(g);
+      if (sub) {
+        if (sub[0] < minLng) minLng = sub[0];
+        if (sub[1] < minLat) minLat = sub[1];
+        if (sub[2] > maxLng) maxLng = sub[2];
+        if (sub[3] > maxLat) maxLat = sub[3];
+      }
+    }
+  }
+
+  return minLng <= maxLng ? [minLng, minLat, maxLng, maxLat] : null;
+}
+
+function bboxesOverlap(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+  return !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
+}
+
+function getExclusionEntries(): ExclusionEntry[] {
+  if (cachedExclusionEntries) return cachedExclusionEntries;
+  cachedExclusionEntries = EXCLUSION_ZONES_COORDINATES.map((coords) => ({
+    feature: polygon([coords]),
+    bbox: computeRingBbox(coords),
+  }));
+  return cachedExclusionEntries;
 }
 
 /**
@@ -166,7 +232,7 @@ function getExclusionFeatures(): Array<GeoJSON.Feature<GeoJSON.Polygon>> {
  */
 export function getResidentialAreasFeature(): GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon> {
   // Returns Munich Metropolitan area boundary
-  return turf.polygon([
+  return polygon([
     [
       [11.300, 48.050],
       [11.750, 48.050],
@@ -189,18 +255,52 @@ export function maskByResidentialAreas(
 ): GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null {
   if (!sourceGeometry || !sourceGeometry.geometry) return null;
 
-  const exclusions = getExclusionFeatures();
-  let currentGeom: any = sourceGeometry;
+  const exclusions = getExclusionEntries();
+  const srcBbox = computeGeomBbox(sourceGeometry.geometry);
 
   try {
-    for (const exPoly of exclusions) {
+    // Collect only exclusion zones whose AABB overlaps and geometry intersects
+    const overlapping: GeoJSON.Feature<GeoJSON.Polygon>[] = [];
+    for (const entry of exclusions) {
+      if (srcBbox && !bboxesOverlap(srcBbox, entry.bbox)) {
+        continue;
+      }
       try {
-        // Quick intersection check to avoid expensive turf.difference if they don't overlap
-        if (turf.booleanIntersects(currentGeom, exPoly)) {
-          const fcDiff = turf.featureCollection([currentGeom as any, exPoly as any]);
-          const diffResult = (turf.difference as any)(fcDiff);
+        if (booleanIntersects(sourceGeometry as any, entry.feature)) {
+          overlapping.push(entry.feature);
+        }
+      } catch {
+        // Ignore individual intersection check failure
+      }
+    }
+
+    if (overlapping.length === 0) {
+      return sourceGeometry;
+    }
+
+    // Fast batch subtraction in one polyclip pass
+    try {
+      const fcBatch = featureCollection([sourceGeometry as any, ...overlapping]);
+      const batchResult = (difference as any)(fcBatch);
+      if (batchResult && batchResult.geometry) {
+        return batchResult;
+      }
+    } catch {
+      // Fall back to sequential per-zone subtraction on topological edge cases
+    }
+
+    let currentGeom: any = sourceGeometry;
+    let currentBbox = srcBbox;
+
+    for (const exPoly of overlapping) {
+      try {
+        if (booleanIntersects(currentGeom, exPoly)) {
+          const fcDiff = featureCollection([currentGeom as any, exPoly as any]);
+          const diffResult = (difference as any)(fcDiff);
           if (diffResult && diffResult.geometry) {
             currentGeom = diffResult;
+            currentBbox = computeGeomBbox(diffResult.geometry);
+            if (!currentBbox) break;
           }
         }
       } catch (zoneErr) {

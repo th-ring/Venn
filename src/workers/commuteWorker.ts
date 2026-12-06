@@ -1,4 +1,4 @@
-import * as turf from '@turf/turf';
+import { bbox, booleanPointInPolygon } from '@turf/turf';
 import {
   PersonProfile,
   CommuteSchedule,
@@ -156,6 +156,10 @@ self.addEventListener('message', async (event: MessageEvent<CommuteWorkerIncomin
     const isochronesMap: Record<string, GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>> = {};
     const polygonList: Array<GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>> = [];
     const fallbackAlerts: IsochroneFallbackAlert[] = [];
+    const activeById = new Map<string, PersonProfile>();
+    for (const person of active) {
+      activeById.set(person.id, person);
+    }
 
     generated.forEach(({ id, poly }) => {
       isochronesMap[id] = poly;
@@ -168,7 +172,7 @@ self.addEventListener('message', async (event: MessageEvent<CommuteWorkerIncomin
         polygonList.push(poly);
       }
       if (poly.properties?.isFallback && poly.properties?.fallbackReason) {
-        const p = active.find((person) => person.id === id);
+        const p = activeById.get(id);
         fallbackAlerts.push({
           personId: id,
           personName: p?.name || p?.address || 'Referenzort',
@@ -225,48 +229,40 @@ self.addEventListener('message', async (event: MessageEvent<CommuteWorkerIncomin
 
     if (finalIntersection) {
       try {
-        const rawBbox = turf.bbox(finalIntersection as any);
-        const radiusKm = schedule.options?.heatmap?.radiusKm || 1.5;
-        const latMargin = radiusKm / 110.574;
-        const midLat = (rawBbox[1] + rawBbox[3]) / 2;
-        const lngMargin = radiusKm / (111.32 * Math.max(0.1, Math.cos((midLat * Math.PI) / 180)));
-        const searchBbox = [
-          rawBbox[0] - lngMargin,
-          rawBbox[1] - latMargin,
-          rawBbox[2] + lngMargin,
-          rawBbox[3] + latMargin,
-        ];
+        const rawBbox = bbox(finalIntersection as any);
+        const minLng = rawBbox[0];
+        const minLat = rawBbox[1];
+        const maxLng = rawBbox[2];
+        const maxLat = rawBbox[3];
 
         const allTargets = getPriorityTargets(['ubahn', 'sbahn', 'highway']);
-        relevantTargetIds = allTargets
-          .filter((t) => {
-            if (t.lng < searchBbox[0] || t.lng > searchBbox[2] || t.lat < searchBbox[1] || t.lat > searchBbox[3]) {
-              return false;
-            }
-            try {
-              return turf.booleanPointInPolygon(turf.point([t.lng, t.lat]), finalIntersection as any);
-            } catch {
-              return false;
-            }
-          })
-          .map((t) => t.id);
+        const filteredTargetIds: string[] = [];
+        for (let i = 0; i < allTargets.length; i++) {
+          const t = allTargets[i];
+          if (t.lng < minLng || t.lng > maxLng || t.lat < minLat || t.lat > maxLat) {
+            continue;
+          }
+          if (isPointInPolygon([t.lng, t.lat], finalIntersection)) {
+            filteredTargetIds.push(t.id);
+          }
+        }
+        relevantTargetIds = filteredTargetIds;
 
         const allRamps = getHighwayRamps();
-        relevantRampIds = allRamps
-          .filter((r) => {
-            const coords = r.geometry.coordinates;
-            if (!coords || coords.length === 0) return false;
-            const mid = coords[Math.floor(coords.length / 2)];
-            if (mid[0] < searchBbox[0] || mid[0] > searchBbox[2] || mid[1] < searchBbox[1] || mid[1] > searchBbox[3]) {
-              return false;
-            }
-            try {
-              return turf.booleanPointInPolygon(turf.point(mid), finalIntersection as any);
-            } catch {
-              return false;
-            }
-          })
-          .map((r) => r.properties.id);
+        const filteredRampIds: string[] = [];
+        for (let i = 0; i < allRamps.length; i++) {
+          const r = allRamps[i];
+          const coords = r.geometry.coordinates;
+          if (!coords || coords.length === 0) continue;
+          const mid = coords[coords.length >> 1];
+          if (mid[0] < minLng || mid[0] > maxLng || mid[1] < minLat || mid[1] > maxLat) {
+            continue;
+          }
+          if (isPointInPolygon([mid[0], mid[1]], finalIntersection)) {
+            filteredRampIds.push(r.properties.id);
+          }
+        }
+        relevantRampIds = filteredRampIds;
       } catch (err) {
         console.warn('[commuteWorker] POI pre-filtering failed:', err);
       }
@@ -336,9 +332,6 @@ async function handleInspectPoint(data: CommuteWorkerInspectionRequest) {
     const sampleCoords = isIntersectionInspection ? samplePolygonPoints(intersectionFeature, 12) : [];
 
     const estimates: CommuteEstimate[] = active.map((p) => {
-      const poly = isochronesMap?.[p.id];
-      const isInIsochrone = poly ? isPointInPolygon([lng, lat], poly) : false;
-
       let { travelTimeMinutes, distanceKm, details } = estimateCommuteTime(
         { lat, lng },
         { lat: p.lat, lng: p.lng },
@@ -444,8 +437,16 @@ async function handleInspectPoint(data: CommuteWorkerInspectionRequest) {
       }
 
       let clickedSubArea = subAreas?.find((sa) => {
+        if (
+          lng < sa.bbox[0] ||
+          lng > sa.bbox[2] ||
+          lat < sa.bbox[1] ||
+          lat > sa.bbox[3]
+        ) {
+          return false;
+        }
         try {
-          return turf.booleanPointInPolygon(turf.point([lng, lat]), sa.feature);
+          return booleanPointInPolygon([lng, lat], sa.feature);
         } catch {
           return false;
         }
@@ -453,7 +454,7 @@ async function handleInspectPoint(data: CommuteWorkerInspectionRequest) {
 
       const activeBbox = clickedSubArea
         ? clickedSubArea.bbox
-        : (turf.bbox(intersectionFeature as any) as [number, number, number, number]);
+        : (bbox(intersectionFeature as any) as [number, number, number, number]);
 
       portalLinks = clickedSubArea
         ? clickedSubArea.portalLinks
