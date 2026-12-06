@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   PersonProfile,
   TransportMode,
@@ -77,6 +77,27 @@ const TRANSPORT_MODES: Array<{
 
 const TIME_PRESETS = [15, 20, 25, 30, 35, 40, 45, 50, 60, 75, 90];
 
+function arePersonCardPropsEqual(prev: PersonCardProps, next: PersonCardProps): boolean {
+  if (
+    prev.profile !== next.profile ||
+    prev.index !== next.index ||
+    prev.totalProfiles !== next.totalProfiles ||
+    prev.onUpdate !== next.onUpdate ||
+    prev.onRemove !== next.onRemove
+  ) {
+    return false;
+  }
+  const a = prev.isochroneInfo;
+  const b = next.isochroneInfo;
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.isFallback === b.isFallback &&
+    a.fallbackReason === b.fallbackReason &&
+    a.source === b.source
+  );
+}
+
 export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>(({
   profile,
   index,
@@ -149,18 +170,25 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
       return;
     }
 
+    let cancelled = false;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       const results = await searchAddress(searchQuery);
-      setSearchResults(results);
-      setIsSearching(false);
+      if (!cancelled) {
+        setSearchResults(results);
+        setIsSearching(false);
+      }
     }, 380);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery, isSearchOpen]);
 
-  // Close dropdowns on outside click
+  // Close dropdowns on outside click (only listen when a popover is open)
   useEffect(() => {
+    if (!isSearchOpen && !isColorPickerOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
         setIsSearchOpen(false);
@@ -171,7 +199,14 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isSearchOpen, isColorPickerOpen]);
+
+  const handleChangeTransitModes = useCallback(
+    (modes: TransitSubMode[]) => {
+      onUpdate({ transitModes: modes });
+    },
+    [onUpdate]
+  );
 
   const handleSelectResult = (res: GeocodingResult) => {
     onUpdate({
@@ -612,7 +647,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
                   <TransitSubmodeWidget
                     embedded
                     transitModes={profile.transitModes}
-                    onChangeTransitModes={(modes) => onUpdate({ transitModes: modes })}
+                    onChangeTransitModes={handleChangeTransitModes}
                     title="Einzelne Liniennetze"
                   />
                 </div>
@@ -623,4 +658,4 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
       )}
     </div>
   );
-});
+}, arePersonCardPropsEqual);

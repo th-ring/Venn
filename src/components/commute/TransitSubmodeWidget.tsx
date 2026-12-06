@@ -34,7 +34,7 @@ export interface TransitSubmodeWidgetProps {
   embedded?: boolean;
 }
 
-export const TransitSubmodeWidget: React.FC<TransitSubmodeWidgetProps> = ({
+export const TransitSubmodeWidget: React.FC<TransitSubmodeWidgetProps> = React.memo<TransitSubmodeWidgetProps>(({
   transitModes,
   onChangeTransitModes,
   title = 'ÖPNV-Verkehrsmittel',
@@ -135,4 +135,4 @@ export const TransitSubmodeWidget: React.FC<TransitSubmodeWidgetProps> = ({
       )}
     </div>
   );
-};
+});

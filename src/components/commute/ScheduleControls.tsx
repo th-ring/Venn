@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { CommuteSchedule } from '../../types';
 import {
   Clock,
@@ -71,7 +71,7 @@ function getHeadwayProfile(dayOfWeek?: string, time?: string): { name: string; b
   };
 }
 
-export const ScheduleControls: React.FC<ScheduleControlsProps> = ({
+export const ScheduleControls: React.FC<ScheduleControlsProps> = React.memo<ScheduleControlsProps>(({
   schedule,
   onChangeSchedule,
   onRefreshIsochrones,
@@ -82,10 +82,17 @@ export const ScheduleControls: React.FC<ScheduleControlsProps> = ({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isCustomMode, setIsCustomMode] = useState(false);
 
-  const headwayProfile = getHeadwayProfile(schedule.dayOfWeek, schedule.time);
+  const headwayProfile = useMemo(
+    () => getHeadwayProfile(schedule.dayOfWeek, schedule.time),
+    [schedule.dayOfWeek, schedule.time]
+  );
 
-  const activePreset = SCHEDULE_PRESETS.find(
-    (p) => p.dayOfWeek === schedule.dayOfWeek && p.time === schedule.time
+  const activePreset = useMemo(
+    () =>
+      SCHEDULE_PRESETS.find(
+        (p) => p.dayOfWeek === schedule.dayOfWeek && p.time === schedule.time
+      ),
+    [schedule.dayOfWeek, schedule.time]
   );
 
   const handleSelectPreset = (presetId: string) => {
@@ -307,4 +314,4 @@ export const ScheduleControls: React.FC<ScheduleControlsProps> = ({
       )}
     </div>
   );
-};
+});

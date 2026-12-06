@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   InspectionPoint,
   TransportMode,
@@ -44,9 +44,19 @@ import {
 } from '../services/routeService';
 import {
   hasGoogleMapsApiKey,
-  hasOrsApiKey,
 } from '../services/isochroneEngine';
 import { getTransitRegion } from '../services/mvvMatrixService';
+
+const DEFAULT_SCHEDULE: CommuteSchedule = {
+  direction: 'to_work',
+  dayOfWeek: 'workday',
+  time: '07:00',
+  options: { liveTraffic: false, enableSmoothing: true, fidelity: 'AUTOMATIC' },
+};
+
+const EMPTY_LISTINGS: ApartmentListing[] = [];
+const EMPTY_PROFILES: PersonProfile[] = [];
+const EMPTY_ROUTES: CalculatedRoute[] = [];
 
 interface InspectionPanelProps {
   inspection: InspectionPoint | null;
@@ -79,25 +89,236 @@ const MODE_NAMES: Record<TransportMode, string> = {
   walking: 'Zu Fuß',
 };
 
-export const InspectionPanel: React.FC<InspectionPanelProps> = ({
+interface EstimateRowProps {
+  est: CommuteEstimate;
+  isExpanded: boolean;
+  isIntersectionInspection: boolean;
+  personRoute?: CalculatedRoute;
+  mapsDirUrl: string | null;
+  isCalculatingRoute: boolean;
+  onToggleExpand: (personId: string) => void;
+  onCalculateRoute: (personId: string) => void;
+}
+
+const EstimateRow = React.memo<EstimateRowProps>(({
+  est,
+  isExpanded,
+  isIntersectionInspection,
+  personRoute,
+  mapsDirUrl,
+  isCalculatingRoute,
+  onToggleExpand,
+  onCalculateRoute,
+}) => {
+  const Icon = MODE_ICONS[est.mode] || Train;
+  const bufferMinutes = est.limitMinutes - (est.centerMinutes ?? est.travelTimeMinutes);
+
+  return (
+    <div className="rounded-xl border border-slate-200/90 dark:border-[#3c4043] bg-white dark:bg-[#1e1f20] overflow-hidden">
+      <div
+        onClick={() => onToggleExpand(est.personId)}
+        className="p-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-[#282a2c]/60 transition-colors cursor-pointer select-none"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-3 h-3 rounded-full shrink-0 shadow-sm"
+            style={{ backgroundColor: est.personColor }}
+          />
+          <div className="min-w-0">
+            <h5 className="text-xs font-bold text-slate-900 dark:text-[#e3e3e3] truncate">
+              {est.personName}
+            </h5>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#9aa0a6] mt-0.5">
+              <Icon className="w-3 h-3 text-slate-500 dark:text-[#9aa0a6]" />
+              <span>{MODE_NAMES[est.mode]}</span>
+              <span>•</span>
+              <span>
+                {personRoute
+                  ? `${personRoute.distanceKm} km`
+                  : isIntersectionInspection && est.centerDistanceKm !== undefined
+                  ? `Ø ${est.centerDistanceKm} km`
+                  : `${est.distanceKm} km`}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="text-right shrink-0">
+          <div className="flex items-baseline justify-end gap-1">
+            <span
+              className={`text-sm font-bold ${
+                (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
+                  ? 'text-slate-900 dark:text-white'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {personRoute
+                ? `${personRoute.durationMinutes}`
+                : isIntersectionInspection && est.centerMinutes !== undefined
+                ? `${est.centerMinutes}${est.spanPlusMinus ? ` ± ${est.spanPlusMinus}` : ''}`
+                : est.travelTimeMinutes}{' '}
+              Min
+            </span>
+            <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">
+              / max. {est.limitMinutes}m
+            </span>
+          </div>
+          <div
+            className={`text-[10px] font-medium ${
+              (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
+            }`}
+          >
+            {personRoute ? (
+              personRoute.durationMinutes <= est.limitMinutes
+                ? `${est.limitMinutes - personRoute.durationMinutes} Min Puffer`
+                : `+${personRoute.durationMinutes - est.limitMinutes} Min über Limit`
+            ) : isIntersectionInspection && est.minMinutes !== undefined && est.maxMinutes !== undefined ? (
+              `Spanne: ${est.minMinutes} – ${est.maxMinutes} Min`
+            ) : bufferMinutes >= 0 ? (
+              `${bufferMinutes} Min Puffer`
+            ) : (
+              `+${Math.abs(bufferMinutes)} Min über Limit`
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Unserviced Fallback Warning Badge */}
+      {est.details?.isFallback && !personRoute && (
+        <div className="mx-2.5 mb-2 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-center gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>Näherungsberechnung (keine Haltestelle im Einzugsbereich)</span>
+        </div>
+      )}
+
+      {/* Step by step stages & Exact route details */}
+      {isExpanded && (
+        <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-[#3c4043] bg-slate-50/80 dark:bg-[#131314] text-xs space-y-2.5 animate-in fade-in duration-150">
+          {personRoute ? (
+            /* Real Calculated Route Presentation */
+            <div className="p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/60 space-y-2">
+              <div className="flex items-center justify-between gap-1 flex-wrap font-semibold text-slate-800 dark:text-[#e3e3e3]">
+                <span className="flex items-center gap-1.5 text-xs text-blue-900 dark:text-blue-200">
+                  <RouteIcon className="w-3.5 h-3.5 text-blue-600 dark:text-[#8ab4f8]" />
+                  <span>Genaue Route: {personRoute.durationMinutes} Min ({personRoute.distanceKm} km)</span>
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded font-medium bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
+                  {personRoute.providerLabel}
+                </span>
+              </div>
+
+              {personRoute.steps && personRoute.steps.length > 0 && (
+                <div className="space-y-1.5 pl-1 max-h-36 overflow-y-auto pt-1 border-t border-blue-100 dark:border-blue-900/40 text-[11px]">
+                  {personRoute.steps.map((st, sIdx) => (
+                    <div key={sIdx} className="flex items-start gap-1.5 text-slate-700 dark:text-[#c4c7c5]">
+                      <CornerDownRight className="w-3 h-3 text-blue-500 shrink-0 mt-0.5" />
+                      <span>{st}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {mapsDirUrl && (
+                <div className="pt-1.5 flex items-center justify-end border-t border-blue-100 dark:border-blue-900/40">
+                  <a
+                    href={mapsDirUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-[#8ab4f8] hover:underline"
+                  >
+                    <span>In Google Maps navigieren</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Standard Heuristic Estimates & On-Demand Trigger */
+            <>
+              {est.details?.isFallback && est.details.fallbackReason && (
+                <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-[11px] flex items-start gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{est.details.fallbackReason}</span>
+                </div>
+              )}
+
+              <div className="text-[11px] font-medium text-slate-600 dark:text-[#9aa0a6] flex items-center gap-1">
+                <Navigation className="w-3 h-3 text-blue-600 dark:text-[#8ab4f8]" />
+                <span>
+                  {isIntersectionInspection
+                    ? 'Routen-Etappen & Zeitaufteilung ab Mittelpunkt:'
+                    : 'Routen-Etappen & Zeitaufteilung:'}
+                </span>
+              </div>
+
+              {est.details?.steps && est.details.steps.length > 0 ? (
+                <div className="space-y-1.5 pl-1">
+                  {est.details.steps.map((step, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-[#c4c7c5]"
+                    >
+                      <CornerDownRight className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                      <span>{step}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500 italic">
+                  Direktverbindung ohne Zwischenhalte.
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-200/80 dark:border-[#3c4043] flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCalculateRoute(est.personId)}
+                  disabled={isCalculatingRoute}
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-[#8ab4f8] hover:underline font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <Compass className="w-3 h-3" />
+                  <span>Genaue Route für {est.personName} berechnen</span>
+                </button>
+                {mapsDirUrl && (
+                  <a
+                    href={mapsDirUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-[#9aa0a6] hover:text-blue-600 dark:hover:text-[#8ab4f8] hover:underline font-medium"
+                    title="Route direkt in Google Maps öffnen"
+                  >
+                    <span>Maps ↗</span>
+                  </a>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<InspectionPanelProps>(({
   inspection,
   onClose,
   showRentalInfo = false,
-  allListings = [],
+  allListings = EMPTY_LISTINGS,
   intersectionFeature = null,
-  profiles = [],
+  profiles = EMPTY_PROFILES,
   schedule,
   onSelectApartment,
   onOpenApartmentManager,
-  activeRoutes = [],
+  activeRoutes = EMPTY_ROUTES,
   onRequestCalculateRoute,
   onClearRoutes,
   isCalculatingRoute = false,
   routeError = null,
 }) => {
   const [providerPreference, setProviderPreference] = useState<RouteProviderPreference>('auto');
-  const hasGoogleKey = hasGoogleMapsApiKey();
-  const hasOrsKey = hasOrsApiKey();
+  const hasGoogleKey = useMemo(() => hasGoogleMapsApiKey(), [inspection]);
 
   const [expandedPersonIds, setExpandedPersonIds] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'apartments' | 'commute'>('commute');
@@ -112,29 +333,60 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = ({
     }
   }, [inspection?.lat, inspection?.lng, inspection?.isIntersectionInspection]);
 
-  if (!inspection) return null;
+  useEffect(() => {
+    setImageError(false);
+  }, [inspection?.selectedApartment?.thumbnailUrl]);
 
-  const isIdealLocation = inspection.allWithinLimit;
-  const selectedApt = inspection.selectedApartment;
-
-  const toggleExpand = (personId: string) => {
+  const toggleExpand = useCallback((personId: string) => {
     setExpandedPersonIds((prev) => ({
       ...prev,
       [personId]: !prev[personId],
     }));
-  };
+  }, []);
 
-  const handleSelectApt = (apt: ApartmentListing) => {
-    if (onSelectApartment) {
-      onSelectApartment(apt);
-    }
-  };
+  const handleSelectApt = useCallback(
+    (apt: ApartmentListing) => {
+      if (onSelectApartment) {
+        onSelectApartment(apt);
+      }
+    },
+    [onSelectApartment]
+  );
 
-  const handleClearSelectedApt = () => {
+  const handleClearSelectedApt = useCallback(() => {
     if (onSelectApartment) {
       onSelectApartment(null);
     }
-  };
+  }, [onSelectApartment]);
+
+  const handleCalculatePersonRoute = useCallback(
+    (personId: string) => {
+      onRequestCalculateRoute?.(personId, providerPreference);
+    },
+    [onRequestCalculateRoute, providerPreference]
+  );
+
+  const profileById = useMemo(() => {
+    const map = new Map<string, PersonProfile>();
+    for (const p of profiles) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [profiles]);
+
+  const routeByPersonId = useMemo(() => {
+    const map = new Map<string, CalculatedRoute>();
+    for (const r of activeRoutes) {
+      map.set(r.personId, r);
+    }
+    return map;
+  }, [activeRoutes]);
+
+  if (!inspection) return null;
+
+  const isIdealLocation = inspection.allWithinLimit;
+  const selectedApt = inspection.selectedApartment;
+  const regionAttribution = getTransitRegion().attribution;
 
   return (
     <div
@@ -405,7 +657,7 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = ({
             intersection={intersectionFeature}
             intersectionStats={inspection.intersectionStats}
             profiles={profiles}
-            schedule={schedule || { direction: 'to_work', dayOfWeek: 'workday', time: '07:00', options: { liveTraffic: false, enableSmoothing: true, fidelity: 'AUTOMATIC' } }}
+            schedule={schedule || DEFAULT_SCHEDULE}
             selectedApartmentId={selectedApt?.id}
             onSelectApartment={handleSelectApt}
             onOpenImportModal={onOpenApartmentManager}
@@ -537,11 +789,8 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = ({
 
             <div className="space-y-2">
               {inspection.estimates.map((est) => {
-                const Icon = MODE_ICONS[est.mode] || Train;
-                const bufferMinutes = est.limitMinutes - (est.centerMinutes ?? est.travelTimeMinutes);
-                const isExpanded = expandedPersonIds[est.personId];
-                const targetProfile = profiles.find((p) => p.id === est.personId);
-                const personRoute = activeRoutes.find((r) => r.personId === est.personId);
+                const targetProfile = profileById.get(est.personId);
+                const personRoute = routeByPersonId.get(est.personId);
                 const mapsDirUrl = targetProfile
                   ? getGoogleMapsDirectionsUrl(
                       { lat: inspection.lat, lng: inspection.lng },
@@ -551,193 +800,17 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = ({
                   : null;
 
                 return (
-                  <div
+                  <EstimateRow
                     key={est.personId}
-                    className="rounded-xl border border-slate-200/90 dark:border-[#3c4043] bg-white dark:bg-[#1e1f20] overflow-hidden"
-                  >
-                    <div
-                      onClick={() => toggleExpand(est.personId)}
-                      className="p-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-[#282a2c]/60 transition-colors cursor-pointer select-none"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-3 h-3 rounded-full shrink-0 shadow-sm"
-                          style={{ backgroundColor: est.personColor }}
-                        />
-                        <div className="min-w-0">
-                          <h5 className="text-xs font-bold text-slate-900 dark:text-[#e3e3e3] truncate">
-                            {est.personName}
-                          </h5>
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#9aa0a6] mt-0.5">
-                            <Icon className="w-3 h-3 text-slate-500 dark:text-[#9aa0a6]" />
-                            <span>{MODE_NAMES[est.mode]}</span>
-                            <span>•</span>
-                            <span>
-                              {personRoute
-                                ? `${personRoute.distanceKm} km`
-                                : inspection.isIntersectionInspection && est.centerDistanceKm !== undefined
-                                ? `Ø ${est.centerDistanceKm} km`
-                                : `${est.distanceKm} km`}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="flex items-baseline justify-end gap-1">
-                          <span
-                            className={`text-sm font-bold ${
-                              (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
-                                ? 'text-slate-900 dark:text-white'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {personRoute
-                              ? `${personRoute.durationMinutes}`
-                              : inspection.isIntersectionInspection && est.centerMinutes !== undefined
-                              ? `${est.centerMinutes}${est.spanPlusMinus ? ` ± ${est.spanPlusMinus}` : ''}`
-                              : est.travelTimeMinutes}{' '}
-                            Min
-                          </span>
-                          <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">
-                            / max. {est.limitMinutes}m
-                          </span>
-                        </div>
-                        <div
-                          className={`text-[10px] font-medium ${
-                            (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          }`}
-                        >
-                          {personRoute ? (
-                            personRoute.durationMinutes <= est.limitMinutes
-                              ? `${est.limitMinutes - personRoute.durationMinutes} Min Puffer`
-                              : `+${personRoute.durationMinutes - est.limitMinutes} Min über Limit`
-                          ) : inspection.isIntersectionInspection && est.minMinutes !== undefined && est.maxMinutes !== undefined ? (
-                            `Spanne: ${est.minMinutes} – ${est.maxMinutes} Min`
-                          ) : bufferMinutes >= 0 ? (
-                            `${bufferMinutes} Min Puffer`
-                          ) : (
-                            `+${Math.abs(bufferMinutes)} Min über Limit`
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Unserviced Fallback Warning Badge */}
-                    {est.details?.isFallback && !personRoute && (
-                      <div className="mx-2.5 mb-2 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 flex items-center gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Näherungsberechnung (keine Haltestelle im Einzugsbereich)</span>
-                      </div>
-                    )}
-
-                    {/* Step by step stages & Exact route details */}
-                    {isExpanded && (
-                      <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-[#3c4043] bg-slate-50/80 dark:bg-[#131314] text-xs space-y-2.5 animate-in fade-in duration-150">
-                        {personRoute ? (
-                          /* Real Calculated Route Presentation */
-                          <div className="p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/60 space-y-2">
-                            <div className="flex items-center justify-between gap-1 flex-wrap font-semibold text-slate-800 dark:text-[#e3e3e3]">
-                              <span className="flex items-center gap-1.5 text-xs text-blue-900 dark:text-blue-200">
-                                <RouteIcon className="w-3.5 h-3.5 text-blue-600 dark:text-[#8ab4f8]" />
-                                <span>Genaue Route: {personRoute.durationMinutes} Min ({personRoute.distanceKm} km)</span>
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded font-medium bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
-                                {personRoute.providerLabel}
-                              </span>
-                            </div>
-
-                            {personRoute.steps && personRoute.steps.length > 0 && (
-                              <div className="space-y-1.5 pl-1 max-h-36 overflow-y-auto pt-1 border-t border-blue-100 dark:border-blue-900/40 text-[11px]">
-                                {personRoute.steps.map((st, sIdx) => (
-                                  <div key={sIdx} className="flex items-start gap-1.5 text-slate-700 dark:text-[#c4c7c5]">
-                                    <CornerDownRight className="w-3 h-3 text-blue-500 shrink-0 mt-0.5" />
-                                    <span>{st}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {mapsDirUrl && (
-                              <div className="pt-1.5 flex items-center justify-end border-t border-blue-100 dark:border-blue-900/40">
-                                <a
-                                  href={mapsDirUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-[#8ab4f8] hover:underline"
-                                >
-                                  <span>In Google Maps navigieren</span>
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          /* Standard Heuristic Estimates & On-Demand Trigger */
-                          <>
-                            {est.details?.isFallback && est.details.fallbackReason && (
-                              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-[11px] flex items-start gap-1.5">
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                <span>{est.details.fallbackReason}</span>
-                              </div>
-                            )}
-
-                            <div className="text-[11px] font-medium text-slate-600 dark:text-[#9aa0a6] flex items-center gap-1">
-                              <Navigation className="w-3 h-3 text-blue-600 dark:text-[#8ab4f8]" />
-                              <span>
-                                {inspection.isIntersectionInspection
-                                  ? 'Routen-Etappen & Zeitaufteilung ab Mittelpunkt:'
-                                  : 'Routen-Etappen & Zeitaufteilung:'}
-                              </span>
-                            </div>
-
-                            {est.details?.steps && est.details.steps.length > 0 ? (
-                              <div className="space-y-1.5 pl-1">
-                                {est.details.steps.map((step, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-[#c4c7c5]"
-                                  >
-                                    <CornerDownRight className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
-                                    <span>{step}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="text-[11px] text-slate-500 italic">
-                                Direktverbindung ohne Zwischenhalte.
-                              </div>
-                            )}
-
-                            <div className="pt-2 border-t border-slate-200/80 dark:border-[#3c4043] flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onRequestCalculateRoute?.(est.personId, providerPreference)}
-                                disabled={isCalculatingRoute}
-                                className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-[#8ab4f8] hover:underline font-semibold cursor-pointer disabled:opacity-50"
-                              >
-                                <Compass className="w-3 h-3" />
-                                <span>Genaue Route für {est.personName} berechnen</span>
-                              </button>
-                              {mapsDirUrl && (
-                                <a
-                                  href={mapsDirUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-[#9aa0a6] hover:text-blue-600 dark:hover:text-[#8ab4f8] hover:underline font-medium"
-                                  title="Route direkt in Google Maps öffnen"
-                                >
-                                  <span>Maps ↗</span>
-                                </a>
-                              )}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                    est={est}
+                    isExpanded={Boolean(expandedPersonIds[est.personId])}
+                    isIntersectionInspection={Boolean(inspection.isIntersectionInspection)}
+                    personRoute={personRoute}
+                    mapsDirUrl={mapsDirUrl}
+                    isCalculatingRoute={isCalculatingRoute}
+                    onToggleExpand={toggleExpand}
+                    onCalculateRoute={handleCalculatePersonRoute}
+                  />
                 );
               })}
             </div>
@@ -745,12 +818,12 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = ({
 
         </>
       )}
-      {getTransitRegion().attribution && (
+      {regionAttribution && (
         <div className="pt-2 text-[10.5px] text-slate-400 dark:text-[#9aa0a6] text-center border-t border-slate-100 dark:border-[#2d2f31]">
-          {getTransitRegion().attribution}
+          {regionAttribution}
         </div>
       )}
       </div>
     </div>
   );
-};
+});

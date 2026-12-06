@@ -8,7 +8,7 @@ interface PresetSelectorProps {
   activeScenarioId?: string;
 }
 
-export const PresetSelector: React.FC<PresetSelectorProps> = ({
+export const PresetSelector: React.FC<PresetSelectorProps> = React.memo<PresetSelectorProps>(({
   onSelectScenario,
   activeScenarioId,
 }) => {
@@ -19,6 +19,7 @@ export const PresetSelector: React.FC<PresetSelectorProps> = ({
     PRESET_REGIONS.find((s) => s.id === activeScenarioId) || null;
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setIsOpen(false);
@@ -26,7 +27,7 @@ export const PresetSelector: React.FC<PresetSelectorProps> = ({
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isOpen]);
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -90,4 +91,4 @@ export const PresetSelector: React.FC<PresetSelectorProps> = ({
       )}
     </div>
   );
-};
+});

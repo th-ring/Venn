@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   CommuteSchedule,
   PersonProfile,
@@ -6,6 +6,18 @@ import {
 } from '../types';
 import { ScheduleControls } from './commute/ScheduleControls';
 import { PriorityHeatmapWidget } from './commute/PriorityHeatmapWidget';
+
+const DEFAULT_SCHEDULE_OPTIONS: NonNullable<CommuteSchedule['options']> = {
+  liveTraffic: false,
+  enableSmoothing: true,
+  fidelity: 'AUTOMATIC',
+};
+
+const DEFAULT_HEATMAP_SETTINGS: HeatmapSettings = {
+  mode: 'none',
+  radiusKm: 1.5,
+  intensity: 0.65,
+};
 
 export interface CommuteSettingsProps {
   schedule: CommuteSchedule;
@@ -17,7 +29,7 @@ export interface CommuteSettingsProps {
   onToggleAutoUpdate?: () => void;
 }
 
-export const CommuteSettings: React.FC<CommuteSettingsProps> = ({
+export const CommuteSettings: React.FC<CommuteSettingsProps> = React.memo<CommuteSettingsProps>(({
   schedule,
   onChangeSchedule,
   onRefreshIsochrones,
@@ -25,23 +37,22 @@ export const CommuteSettings: React.FC<CommuteSettingsProps> = ({
   autoUpdate = true,
   onToggleAutoUpdate,
 }) => {
-  const options = schedule.options ?? {
-    liveTraffic: false,
-    enableSmoothing: true,
-    fidelity: 'AUTOMATIC',
-  };
+  const options = schedule.options ?? DEFAULT_SCHEDULE_OPTIONS;
 
-  const handleUpdateHeatmap = (updated: Partial<HeatmapSettings>) => {
-    onChangeSchedule({
-      options: {
-        ...options,
-        heatmap: {
-          ...(options.heatmap || { mode: 'none', radiusKm: 1.5, intensity: 0.65 }),
-          ...updated,
+  const handleUpdateHeatmap = useCallback(
+    (updated: Partial<HeatmapSettings>) => {
+      onChangeSchedule({
+        options: {
+          ...options,
+          heatmap: {
+            ...(options.heatmap || DEFAULT_HEATMAP_SETTINGS),
+            ...updated,
+          },
         },
-      },
-    });
-  };
+      });
+    },
+    [options, onChangeSchedule]
+  );
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -62,5 +73,5 @@ export const CommuteSettings: React.FC<CommuteSettingsProps> = ({
       />
     </div>
   );
-};
+});
 

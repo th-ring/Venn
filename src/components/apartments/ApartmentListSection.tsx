@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import * as turf from '@turf/turf';
+import React, { useState, useMemo, useDeferredValue, useCallback } from 'react';
+import { area, bbox } from '@turf/turf';
 import {
   ApartmentListing,
   ApartmentFilterSettings,
@@ -44,7 +44,7 @@ interface ApartmentListSectionProps {
   onOpenImportModal?: () => void;
 }
 
-export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
+export const ApartmentListSection: React.FC<ApartmentListSectionProps> = React.memo<ApartmentListSectionProps>(({
   listings,
   intersection,
   intersectionStats,
@@ -55,6 +55,7 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
   onOpenImportModal,
 }) => {
   const [filters, setFilters] = useState<ApartmentFilterSettings>(DEFAULT_APARTMENT_FILTER);
+  const deferredFilters = useDeferredValue(filters);
   const [showFilters, setShowFilters] = useState(false);
   const [selectedSubAreaId, setSelectedSubAreaId] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -77,33 +78,33 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
     }
     if (intersection) {
       try {
-        const bbox = turf.bbox(intersection as any) as [number, number, number, number];
-        const center = { lat: (bbox[1] + bbox[3]) / 2, lng: (bbox[0] + bbox[2]) / 2 };
-        const areaM2 = turf.area(intersection as any);
+        const computedBbox = bbox(intersection as any) as [number, number, number, number];
+        const center = { lat: (computedBbox[1] + computedBbox[3]) / 2, lng: (computedBbox[0] + computedBbox[2]) / 2 };
+        const areaM2 = area(intersection as any);
         const radiusKm = Math.max(1, Math.round(Math.sqrt(areaM2 / Math.PI / 1_000_000) * 10) / 10);
-        return getPortalSearchLinks(center, bbox, radiusKm);
+        return getPortalSearchLinks(center, computedBbox, radiusKm);
       } catch {}
     }
     return getPortalSearchLinks({ lat: 48.155, lng: 11.565 }, [11.535, 48.140, 11.595, 48.175], 2);
   }, [activeSubArea, intersection]);
 
-  // Compute filtered & ranked items
+  // Compute filtered & ranked items using deferred filters so typing stays 60fps
   const rankedItems = useMemo(() => {
-    return filterAndRankApartments(listings, intersection, filters, profiles, schedule, activeSubArea);
-  }, [listings, intersection, filters, profiles, schedule, activeSubArea]);
+    return filterAndRankApartments(listings, intersection, deferredFilters, profiles, schedule, activeSubArea);
+  }, [listings, intersection, deferredFilters, profiles, schedule, activeSubArea]);
 
-  const handleSortChange = (sortBy: ApartmentFilterSettings['sortBy']) => {
+  const handleSortChange = useCallback((sortBy: ApartmentFilterSettings['sortBy']) => {
     setFilters((prev) => ({ ...prev, sortBy }));
-  };
+  }, []);
 
-  const handleMaxPriceQuickFilter = (price?: number) => {
+  const handleMaxPriceQuickFilter = useCallback((price?: number) => {
     setFilters((prev) => ({ ...prev, maxPriceWarm: price }));
-  };
+  }, []);
 
-  const resetFilters = () => {
+  const resetFilters = useCallback(() => {
     setFilters(DEFAULT_APARTMENT_FILTER);
     setSelectedSubAreaId(null);
-  };
+  }, []);
 
   const handleCopySubAreaCommand = async () => {
     if (!activeSubArea) return;
@@ -125,19 +126,19 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
     const areaKm2 = activeSubArea ? activeSubArea.areaKm2 : intersectionStats?.areaKm2;
 
     let center = { lat: 48.155, lng: 11.565 };
-    let bbox: [number, number, number, number] = [11.535, 48.140, 11.595, 48.175];
+    let computedBbox: [number, number, number, number] = [11.535, 48.140, 11.595, 48.175];
     let radiusKm = 2;
 
     if (activeSubArea) {
       center = activeSubArea.center;
-      bbox = activeSubArea.bbox;
+      computedBbox = activeSubArea.bbox;
       radiusKm = activeSubArea.radiusKm;
     } else if (intersection) {
       try {
-        const rawBbox = turf.bbox(intersection as any);
-        bbox = [rawBbox[0], rawBbox[1], rawBbox[2], rawBbox[3]];
+        const rawBbox = bbox(intersection as any);
+        computedBbox = [rawBbox[0], rawBbox[1], rawBbox[2], rawBbox[3]];
         center = { lat: (rawBbox[1] + rawBbox[3]) / 2, lng: (rawBbox[0] + rawBbox[2]) / 2 };
-        const areaM2 = turf.area(intersection as any);
+        const areaM2 = area(intersection as any);
         radiusKm = Math.max(1, Math.round(Math.sqrt(areaM2 / Math.PI / 1_000_000) * 10) / 10);
       } catch {}
     }
@@ -149,7 +150,7 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
       areaLabel,
       areaKm2,
       center,
-      bbox,
+      bbox: computedBbox,
       radiusKm,
       addressOrDistrict: intersectionStats?.centerAddress,
       filters: {
@@ -437,4 +438,4 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = ({
       )}
     </div>
   );
-};
+});

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PersonProfile,
   CalculationResult,
@@ -78,7 +78,7 @@ interface SidebarProps {
   onOpenWalkthrough?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
   profiles,
   schedule,
   result,
@@ -114,42 +114,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenWalkthrough,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const [isMobileScreen, setIsMobileScreen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
   );
+  const isMobileScreen = viewportWidth < 768;
   const [isSearchSettingsOpen, setIsSearchSettingsOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     const saved = localStorage.getItem('venn_search_settings_open');
     return saved !== null ? saved === 'true' : true;
   });
+  const isSearchSettingsOpenRef = useRef(isSearchSettingsOpen);
+  isSearchSettingsOpenRef.current = isSearchSettingsOpen;
 
-  const handleToggleSearchSettings = React.useCallback(() => {
-    setIsSearchSettingsOpen((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('venn_search_settings_open', String(next));
-      } catch {}
-      return next;
-    });
+  const handleToggleSearchSettings = useCallback(() => {
+    const next = !isSearchSettingsOpenRef.current;
+    isSearchSettingsOpenRef.current = next;
+    setIsSearchSettingsOpen(next);
+    try {
+      localStorage.setItem('venn_search_settings_open', String(next));
+    } catch {}
   }, []);
 
   useEffect(() => {
     const handleResize = () => {
-      setIsMobileScreen(window.innerWidth < 768);
+      setViewportWidth(window.innerWidth);
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
   // Adaptive sidebar width for tablets (iPad portrait)
-  const effectiveWidth = React.useMemo(() => {
-    if (typeof window === 'undefined') return sidebarWidth;
-    if (window.innerWidth >= 768 && window.innerWidth < 1024) {
+  const effectiveWidth = useMemo(() => {
+    if (viewportWidth >= 768 && viewportWidth < 1024) {
       // Tablet portrait: cap width to 44% of screen or 380px so map gets ample space
-      return Math.min(sidebarWidth, Math.max(320, Math.floor(window.innerWidth * 0.44)));
+      return Math.min(sidebarWidth, Math.max(320, Math.floor(viewportWidth * 0.44)));
     }
     return sidebarWidth;
-  }, [sidebarWidth, isMobileScreen]);
+  }, [sidebarWidth, viewportWidth]);
 
   const handleResizeStart = (e: React.MouseEvent | React.TouchEvent) => {
     if (!onResizeWidth) return;
@@ -198,14 +199,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener('touchend', handleEnd);
   };
 
-  const handleResetWidth = () => {
+  const handleResetWidth = useCallback(() => {
     if (onResizeWidth) {
       onResizeWidth(450);
     }
-  };
+  }, [onResizeWidth]);
+
+  const handleOpenAppearanceSettings = useCallback(() => {
+    onOpenSettings?.('appearance');
+  }, [onOpenSettings]);
+
   const { themePreference, resolvedTheme, toggleTheme } = useTheme();
-  const activeProfilesCount = profiles.filter((p) => p.visible).length;
+  const activeProfilesCount = useMemo(
+    () => profiles.filter((p) => p.visible).length,
+    [profiles]
+  );
   const hasIntersection = !!result?.intersection && (result?.intersectionAreaKm2 || 0) > 0;
+
+  // Stabilize per-profile callbacks so React.memo on PersonCard stays effective across Sidebar renders
+  const profileIdsKey = profiles.map((p) => p.id).join('\0');
+  const profileHandlersMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        onUpdate: (updated: Partial<PersonProfile>) => void;
+        onRemove: () => void;
+      }
+    >();
+    for (const p of profiles) {
+      map.set(p.id, {
+        onUpdate: (updated: Partial<PersonProfile>) => onUpdateProfile(p.id, updated),
+        onRemove: () => onRemoveProfile(p.id),
+      });
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileIdsKey, onUpdateProfile, onRemoveProfile]);
 
   return (
     <>
@@ -335,7 +364,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 id="btn-open-settings"
                 type="button"
-                onClick={() => onOpenSettings('appearance')}
+                onClick={handleOpenAppearanceSettings}
                 className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full text-slate-500 dark:text-[#9aa0a6] hover:text-slate-900 dark:hover:text-[#e8eaed] hover:bg-slate-100 dark:hover:bg-[#282a2c] transition-colors cursor-pointer"
                 title="Zentrale Anwendungseinstellungen (Design, Karten, APIs, ÖPNV, Heatmap)"
               >
@@ -506,21 +535,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {/* Profiles List */}
-            {profiles.map((profile, index) => (
-              <div
-                key={profile.id}
-                id={index === 0 ? 'sidebar-first-person-card' : undefined}
-              >
-                <PersonCard
-                  profile={profile}
-                  index={index}
-                  totalProfiles={profiles.length}
-                  isochroneInfo={result?.isochrones?.[profile.id]?.properties}
-                  onUpdate={(updated) => onUpdateProfile(profile.id, updated)}
-                  onRemove={() => onRemoveProfile(profile.id)}
-                />
-              </div>
-            ))}
+            {profiles.map((profile, index) => {
+              const handlers = profileHandlersMap.get(profile.id);
+              return (
+                <div
+                  key={profile.id}
+                  id={index === 0 ? 'sidebar-first-person-card' : undefined}
+                >
+                  <PersonCard
+                    profile={profile}
+                    index={index}
+                    totalProfiles={profiles.length}
+                    isochroneInfo={result?.isochrones?.[profile.id]?.properties}
+                    onUpdate={handlers!.onUpdate}
+                    onRemove={handlers!.onRemove}
+                  />
+                </div>
+              );
+            })}
 
             {/* Add Reference Location Sleek Button */}
             {profiles.length < 6 && (
@@ -573,7 +605,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="animate-in fade-in duration-150">
                 <CommuteSettings
                   schedule={schedule}
-                  profiles={profiles}
                   onChangeSchedule={onChangeSchedule}
                   onRefreshIsochrones={onRefreshIsochrones}
                   isCalculating={isCalculating || isPending}
@@ -662,4 +693,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </aside>
   </>
   );
-};
+});

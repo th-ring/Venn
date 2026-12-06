@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ApartmentListing,
   ApartmentCommuteScore,
@@ -52,7 +52,7 @@ const PORTAL_LABELS: Record<string, { label: string; badgeClass: string }> = {
   },
 };
 
-export const ApartmentCard: React.FC<ApartmentCardProps> = ({
+export const ApartmentCard: React.FC<ApartmentCardProps> = React.memo<ApartmentCardProps>(({
   listing,
   commuteScore,
   isSelected = false,
@@ -61,6 +61,10 @@ export const ApartmentCard: React.FC<ApartmentCardProps> = ({
 }) => {
   const [imageError, setImageError] = useState(false);
 
+  useEffect(() => {
+    setImageError(false);
+  }, [listing.thumbnailUrl]);
+
   const rentWarm = listing.priceWarm || listing.priceCold;
   const rentSqm = listing.sizeSqm > 0 ? (listing.priceCold / listing.sizeSqm).toFixed(1) : null;
   const portalMeta = PORTAL_LABELS[listing.source] || {
@@ -68,11 +72,11 @@ export const ApartmentCard: React.FC<ApartmentCardProps> = ({
     badgeClass: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200',
   };
 
-  const handleCardClick = () => {
+  const handleCardClick = useCallback(() => {
     if (onSelect) {
       onSelect(listing);
     }
-  };
+  }, [onSelect, listing]);
 
   return (
     <div
@@ -257,4 +261,4 @@ export const ApartmentCard: React.FC<ApartmentCardProps> = ({
       </div>
     </div>
   );
-};
+});

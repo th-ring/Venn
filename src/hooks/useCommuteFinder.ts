@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   PersonProfile,
   CommuteSchedule,
@@ -22,7 +22,7 @@ import {
   CalculatedRoute,
   RouteProviderPreference,
 } from '../types';
-import * as turf from '@turf/turf';
+import { bbox, booleanPointInPolygon, point } from '@turf/turf';
 import {
   loadApartmentCatalog,
   filterApartmentsInPolygon,
@@ -86,6 +86,36 @@ import {
 // Individual profiles use distinct, high-contrast, colorblind-safe tones.
 const PALETTE = ['#2563EB', '#F97316', '#8B5CF6', '#EC4899', '#06B6D4', '#EAB308', '#64748B'];
 
+function buildCalculationInputKey(
+  profiles: PersonProfile[],
+  schedule: CommuteSchedule,
+  onlyResidential: boolean
+): string {
+  const profileInputs = profiles.map((p) => ({
+    id: p.id,
+    name: p.name,
+    lat: p.lat,
+    lng: p.lng,
+    travelTimeMinutes: p.travelTimeMinutes,
+    mode: p.mode,
+    visible: p.visible,
+    maxTransfers: p.maxTransfers,
+    maxWalkToStationMin: p.maxWalkToStationMin,
+    maxWalkFromStationMin: p.maxWalkFromStationMin,
+    maxTransferWaitMin: p.maxTransferWaitMin,
+    transitModes: p.transitModes,
+  }));
+  const { rentalOverlay: _ignoredRentalOverlay, ...calculationOptions } = schedule.options || {};
+  return JSON.stringify({
+    profiles: profileInputs,
+    direction: schedule.direction,
+    dayOfWeek: schedule.dayOfWeek,
+    time: schedule.time,
+    options: calculationOptions,
+    onlyResidential,
+  });
+}
+
 export function useCommuteFinder() {
   // 0. Initial Startup Config: 1) URL-Hash (#zone= / #config=), 2) LocalProfile (localStorage), 3) Defaults
   const initialConfigRef = useRef<FullShareConfig | null>(null);
@@ -141,6 +171,8 @@ export function useCommuteFinder() {
   const [isCalculating, setIsCalculating] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [autoUpdate, setAutoUpdate] = useState(true);
+  const autoUpdateRef = useRef(autoUpdate);
+  autoUpdateRef.current = autoUpdate;
   const [lastCalculatedAt, setLastCalculatedAt] = useState<Date | null>(null);
   const [inspectionPoint, setInspectionPoint] = useState<InspectionPoint | null>(null);
   const inspectionPointRef = useRef<InspectionPoint | null>(null);
@@ -241,19 +273,28 @@ export function useCommuteFinder() {
     () => initialConfig?.basemap || getSelectedBasemap()
   );
 
-  const calculationTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const calculationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inspectionRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastDispatchedCalcKeyRef = useRef<string | null>(null);
+
+  const showIndividualIsochronesRef = useRef(showIndividualIsochrones);
+  showIndividualIsochronesRef.current = showIndividualIsochrones;
+  const showIntersectionLayerRef = useRef(showIntersectionLayer);
+  showIntersectionLayerRef.current = showIntersectionLayer;
 
   const showOnlyIntersection = !showIndividualIsochrones && showIntersectionLayer;
 
   const handleToggleOnlyIntersection = useCallback(() => {
-    if (showOnlyIntersection) {
+    const currentlyOnlyIntersection =
+      !showIndividualIsochronesRef.current && showIntersectionLayerRef.current;
+    if (currentlyOnlyIntersection) {
       setShowIndividualIsochrones(true);
       setShowIntersectionLayer(true);
     } else {
       setShowIndividualIsochrones(false);
       setShowIntersectionLayer(true);
     }
-  }, [showOnlyIntersection]);
+  }, []);
 
   const handleToggleIndividualIsochrones = useCallback(() => {
     setShowIndividualIsochrones((prev) => !prev);
@@ -305,22 +346,95 @@ export function useCommuteFinder() {
     return DEFAULT_POI_ICON_SETTINGS;
   });
 
-  const handleReorderLayer = useCallback((fromIndex: number, toIndex: number) => {
-    setLayerOrder((prev) => {
-      if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length) {
-        return prev;
-      }
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
+  const layerOrderRef = useRef<LayerId[]>(layerOrder);
+  layerOrderRef.current = layerOrder;
+  const poiIconSettingsRef = useRef<PoiIconSettings>(poiIconSettings);
+  poiIconSettingsRef.current = poiIconSettings;
+
+  // Debounced localStorage write buffers flushed cleanly on pagehide/beforeunload
+  const pendingConfigSaveRef = useRef<FullShareConfig | null>(null);
+  const configSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLayerOrderRef = useRef<LayerId[] | null>(null);
+  const layerOrderSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPoiIconsRef = useRef<PoiIconSettings | null>(null);
+  const poiIconsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushPendingStorageWrites = useCallback(() => {
+    if (configSaveTimerRef.current) {
+      clearTimeout(configSaveTimerRef.current);
+      configSaveTimerRef.current = null;
+    }
+    if (pendingConfigSaveRef.current) {
+      saveLocalProfileState(pendingConfigSaveRef.current);
+      pendingConfigSaveRef.current = null;
+    }
+
+    if (layerOrderSaveTimerRef.current) {
+      clearTimeout(layerOrderSaveTimerRef.current);
+      layerOrderSaveTimerRef.current = null;
+    }
+    if (pendingLayerOrderRef.current) {
       try {
-        localStorage.setItem('commute_layer_order', JSON.stringify(next));
+        localStorage.setItem('commute_layer_order', JSON.stringify(pendingLayerOrderRef.current));
       } catch {}
-      return next;
-    });
+      pendingLayerOrderRef.current = null;
+    }
+
+    if (poiIconsSaveTimerRef.current) {
+      clearTimeout(poiIconsSaveTimerRef.current);
+      poiIconsSaveTimerRef.current = null;
+    }
+    if (pendingPoiIconsRef.current) {
+      try {
+        localStorage.setItem('commute_poi_icon_settings', JSON.stringify(pendingPoiIconsRef.current));
+      } catch {}
+      pendingPoiIconsRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPendingStorageWrites);
+    window.addEventListener('beforeunload', flushPendingStorageWrites);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingStorageWrites);
+      window.removeEventListener('beforeunload', flushPendingStorageWrites);
+      flushPendingStorageWrites();
+    };
+  }, [flushPendingStorageWrites]);
+
+  const handleReorderLayer = useCallback((fromIndex: number, toIndex: number) => {
+    const prev = layerOrderRef.current;
+    if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length || fromIndex === toIndex) {
+      return;
+    }
+    const next = [...prev];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    layerOrderRef.current = next;
+    setLayerOrder(next);
+
+    pendingLayerOrderRef.current = next;
+    if (layerOrderSaveTimerRef.current) {
+      clearTimeout(layerOrderSaveTimerRef.current);
+    }
+    layerOrderSaveTimerRef.current = setTimeout(() => {
+      layerOrderSaveTimerRef.current = null;
+      if (pendingLayerOrderRef.current) {
+        try {
+          localStorage.setItem('commute_layer_order', JSON.stringify(pendingLayerOrderRef.current));
+        } catch {}
+        pendingLayerOrderRef.current = null;
+      }
+    }, 300);
   }, []);
 
   const handleResetLayerOrder = useCallback(() => {
+    if (layerOrderSaveTimerRef.current) {
+      clearTimeout(layerOrderSaveTimerRef.current);
+      layerOrderSaveTimerRef.current = null;
+    }
+    pendingLayerOrderRef.current = null;
+    layerOrderRef.current = DEFAULT_LAYER_ORDER;
     setLayerOrder(DEFAULT_LAYER_ORDER);
     try {
       localStorage.removeItem('commute_layer_order');
@@ -340,13 +454,23 @@ export function useCommuteFinder() {
   }, []);
 
   const handleUpdatePoiIcons = useCallback((updated: Partial<PoiIconSettings>) => {
-    setPoiIconSettings((prev) => {
-      const next = { ...prev, ...updated };
-      try {
-        localStorage.setItem('commute_poi_icon_settings', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    const next = { ...poiIconSettingsRef.current, ...updated };
+    poiIconSettingsRef.current = next;
+    setPoiIconSettings(next);
+
+    pendingPoiIconsRef.current = next;
+    if (poiIconsSaveTimerRef.current) {
+      clearTimeout(poiIconsSaveTimerRef.current);
+    }
+    poiIconsSaveTimerRef.current = setTimeout(() => {
+      poiIconsSaveTimerRef.current = null;
+      if (pendingPoiIconsRef.current) {
+        try {
+          localStorage.setItem('commute_poi_icon_settings', JSON.stringify(pendingPoiIconsRef.current));
+        } catch {}
+        pendingPoiIconsRef.current = null;
+      }
+    }, 300);
   }, []);
 
   const handleToggleProfileVisibility = useCallback((id: string) => {
@@ -461,7 +585,11 @@ export function useCommuteFinder() {
         setResult(finalResult);
         resultRef.current = finalResult;
         if (inspectionPointRef.current) {
-          setTimeout(() => {
+          if (inspectionRefreshTimerRef.current) {
+            clearTimeout(inspectionRefreshTimerRef.current);
+          }
+          inspectionRefreshTimerRef.current = setTimeout(() => {
+            inspectionRefreshTimerRef.current = null;
             if (inspectionPointRef.current) {
               handleSelectInspectionPointRef.current(
                 inspectionPointRef.current.lat,
@@ -519,7 +647,11 @@ export function useCommuteFinder() {
             setResult(newRes);
             resultRef.current = newRes;
             if (inspectionPointRef.current) {
-              setTimeout(() => {
+              if (inspectionRefreshTimerRef.current) {
+                clearTimeout(inspectionRefreshTimerRef.current);
+              }
+              inspectionRefreshTimerRef.current = setTimeout(() => {
+                inspectionRefreshTimerRef.current = null;
                 if (inspectionPointRef.current) {
                   handleSelectInspectionPointRef.current(
                     inspectionPointRef.current.lat,
@@ -576,6 +708,10 @@ export function useCommuteFinder() {
         clearTimeout(workerWatchdogTimerRef.current);
         workerWatchdogTimerRef.current = null;
       }
+      if (inspectionRefreshTimerRef.current) {
+        clearTimeout(inspectionRefreshTimerRef.current);
+        inspectionRefreshTimerRef.current = null;
+      }
       if (worker) {
         worker.terminate();
       }
@@ -587,16 +723,25 @@ export function useCommuteFinder() {
   // Calculation Engine
   const runCalculation = useCallback(
     async (
-      currentProfiles: PersonProfile[] = profiles,
-      currentSchedule: CommuteSchedule = schedule,
-      residentialFilter = onlyResidential
+      currentProfiles: PersonProfile[] = profilesRef.current,
+      currentSchedule: CommuteSchedule = scheduleRef.current,
+      residentialFilter: boolean = onlyResidentialRef.current
     ) => {
+      lastDispatchedCalcKeyRef.current = buildCalculationInputKey(
+        currentProfiles,
+        currentSchedule,
+        residentialFilter
+      );
       setIsPending(false);
       setIsCalculating(true);
       const active = currentProfiles.filter((p) => p.visible);
 
       if (active.length === 0) {
-        setResult(null);
+        activeRequestIdRef.current = null;
+        if (resultRef.current !== null) {
+          setResult(null);
+          resultRef.current = null;
+        }
         setIsCalculating(false);
         setLastCalculatedAt(new Date());
         return;
@@ -660,13 +805,18 @@ export function useCommuteFinder() {
       // Fallback: Synchronous Main-Thread execution if Web Worker is unavailable
       await runMainThreadCalculation(currentProfiles, currentSchedule, residentialFilter);
     },
-    [profiles, schedule, onlyResidential, runMainThreadCalculation]
+    [runMainThreadCalculation]
   );
 
+  const calculationInputKey = useMemo(
+    () => buildCalculationInputKey(profiles, schedule, onlyResidential),
+    [profiles, schedule, onlyResidential]
+  );
 
   // Debounced auto-calculation
   useEffect(() => {
     if (!autoUpdate) return;
+    if (calculationInputKey === lastDispatchedCalcKeyRef.current) return;
 
     setIsPending(true);
 
@@ -675,15 +825,17 @@ export function useCommuteFinder() {
     }
 
     calculationTimerRef.current = setTimeout(() => {
-      runCalculation(profiles, schedule, onlyResidential);
+      calculationTimerRef.current = null;
+      runCalculation(profilesRef.current, scheduleRef.current, onlyResidentialRef.current);
     }, 380);
 
     return () => {
       if (calculationTimerRef.current) {
         clearTimeout(calculationTimerRef.current);
+        calculationTimerRef.current = null;
       }
     };
-  }, [profiles, schedule, autoUpdate, onlyResidential, runCalculation]);
+  }, [calculationInputKey, autoUpdate, runCalculation]);
 
   // Profile actions
   const handleUpdateProfile = useCallback((id: string, updated: Partial<PersonProfile>) => {
@@ -1036,13 +1188,13 @@ export function useCommuteFinder() {
 
         let clickedSubArea = subAreas.find((sa) => {
           try {
-            return turf.booleanPointInPolygon(turf.point([lng, lat]), sa.feature);
+            return booleanPointInPolygon(point([lng, lat]), sa.feature);
           } catch {
             return false;
           }
         });
 
-        const activeBbox = clickedSubArea ? clickedSubArea.bbox : (turf.bbox(intersectionFeature as any) as [number, number, number, number]);
+        const activeBbox = clickedSubArea ? clickedSubArea.bbox : (bbox(intersectionFeature as any) as [number, number, number, number]);
         portalLinks = clickedSubArea
           ? clickedSubArea.portalLinks
           : getPortalSearchLinks({ lat: centerCoord[1], lng: centerCoord[0] }, activeBbox);
@@ -1096,7 +1248,7 @@ export function useCommuteFinder() {
   const handleApplySuggestion = useCallback(
     (suggestion: FallbackSuggestion) => {
       // Snapshot state for reversibility
-      undoProfilesSnapshotRef.current = JSON.parse(JSON.stringify(profiles));
+      undoProfilesSnapshotRef.current = JSON.parse(JSON.stringify(profilesRef.current));
       setUndoToastMessage(`Vorschlag angewendet: ${suggestion.title}`);
 
       if (suggestion.type === 'increase_time' && suggestion.personId && suggestion.suggestedMinutes) {
@@ -1116,7 +1268,7 @@ export function useCommuteFinder() {
         );
       }
     },
-    [profiles, handleUpdateProfile]
+    [handleUpdateProfile]
   );
 
   const handleUndoLastSuggestion = useCallback(() => {
@@ -1133,12 +1285,15 @@ export function useCommuteFinder() {
 
   // Residential filter with background worker offloading (ISO/IEC 25010)
   const handleToggleOnlyResidential = useCallback(() => {
-    setOnlyResidential((prevOnly) => {
-      const nextVal = !prevOnly;
-      runCalculation(profiles, schedule, nextVal);
-      return nextVal;
-    });
-  }, [profiles, schedule, runCalculation]);
+    const nextVal = !onlyResidentialRef.current;
+    onlyResidentialRef.current = nextVal;
+    if (calculationTimerRef.current) {
+      clearTimeout(calculationTimerRef.current);
+      calculationTimerRef.current = null;
+    }
+    setOnlyResidential(nextVal);
+    runCalculation(profilesRef.current, scheduleRef.current, nextVal);
+  }, [runCalculation]);
 
   // Scenario selection
   const handleSelectScenario = useCallback((scenario: PresetScenario) => {
@@ -1156,39 +1311,56 @@ export function useCommuteFinder() {
     }
   }, []);
 
-  // 10. Reversible Full Configuration Object
-  const currentFullConfig: FullShareConfig = {
-    version: 2,
-    profiles,
-    schedule,
-    basemap,
-    layerOrder,
-    hiddenLayers: Array.from(hiddenLayers),
-    poiIconSettings,
-    onlyResidential,
-    showIndividualIsochrones,
-    showIntersectionLayer,
-    activeScenarioId,
-  };
+  // 10. Reversible Full Configuration Object (memoized to prevent consumer churn)
+  const hiddenLayersArray = useMemo(() => Array.from(hiddenLayers), [hiddenLayers]);
+  const currentFullConfig = useMemo<FullShareConfig>(
+    () => ({
+      version: 2,
+      profiles,
+      schedule,
+      basemap,
+      layerOrder,
+      hiddenLayers: hiddenLayersArray,
+      poiIconSettings,
+      onlyResidential,
+      showIndividualIsochrones,
+      showIntersectionLayer,
+      activeScenarioId,
+    }),
+    [
+      profiles,
+      schedule,
+      basemap,
+      layerOrder,
+      hiddenLayersArray,
+      poiIconSettings,
+      onlyResidential,
+      showIndividualIsochrones,
+      showIntersectionLayer,
+      activeScenarioId,
+    ]
+  );
 
-  // 11. Auto-save local profile state in browser (debounced)
+  // 11. Auto-save local profile state in browser (debounced, flushed on pagehide/beforeunload)
   useEffect(() => {
-    const timer = setTimeout(() => {
-      saveLocalProfileState(currentFullConfig);
+    pendingConfigSaveRef.current = currentFullConfig;
+    if (configSaveTimerRef.current) {
+      clearTimeout(configSaveTimerRef.current);
+    }
+    configSaveTimerRef.current = setTimeout(() => {
+      configSaveTimerRef.current = null;
+      if (pendingConfigSaveRef.current) {
+        saveLocalProfileState(pendingConfigSaveRef.current);
+        pendingConfigSaveRef.current = null;
+      }
     }, 400);
-    return () => clearTimeout(timer);
-  }, [
-    profiles,
-    schedule,
-    basemap,
-    layerOrder,
-    hiddenLayers,
-    poiIconSettings,
-    onlyResidential,
-    showIndividualIsochrones,
-    showIntersectionLayer,
-    activeScenarioId,
-  ]);
+    return () => {
+      if (configSaveTimerRef.current) {
+        clearTimeout(configSaveTimerRef.current);
+        configSaveTimerRef.current = null;
+      }
+    };
+  }, [currentFullConfig]);
 
   // 12. Apply full imported configuration
   const applyFullConfig = useCallback((newConfig: FullShareConfig) => {
@@ -1226,6 +1398,22 @@ export function useCommuteFinder() {
 
   // 13. Reset to neutral defaults
   const handleResetToDefaults = useCallback(() => {
+    if (configSaveTimerRef.current) {
+      clearTimeout(configSaveTimerRef.current);
+      configSaveTimerRef.current = null;
+    }
+    pendingConfigSaveRef.current = null;
+    if (layerOrderSaveTimerRef.current) {
+      clearTimeout(layerOrderSaveTimerRef.current);
+      layerOrderSaveTimerRef.current = null;
+    }
+    pendingLayerOrderRef.current = null;
+    if (poiIconsSaveTimerRef.current) {
+      clearTimeout(poiIconsSaveTimerRef.current);
+      poiIconsSaveTimerRef.current = null;
+    }
+    pendingPoiIconsRef.current = null;
+
     clearLocalProfileState();
     setProfiles(DEFAULT_MUNICH_PROFILES);
     setActiveScenarioId('munich-standard');
@@ -1243,8 +1431,10 @@ export function useCommuteFinder() {
     });
     setBasemap('osm');
     setSelectedBasemap('osm');
+    layerOrderRef.current = DEFAULT_LAYER_ORDER;
     setLayerOrder(DEFAULT_LAYER_ORDER);
     setHiddenLayers(new Set());
+    poiIconSettingsRef.current = DEFAULT_POI_ICON_SETTINGS;
     setPoiIconSettings(DEFAULT_POI_ICON_SETTINGS);
     setOnlyResidential(false);
     setShowIndividualIsochrones(true);

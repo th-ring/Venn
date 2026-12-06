@@ -1,40 +1,92 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   HeatmapSettings,
   PriorityHeatmapItem,
-  PriorityHeatmapMode,
 } from '../../types';
 import { Flame, ChevronDown, ChevronUp } from 'lucide-react';
+
+const DEFAULT_HEATMAP: HeatmapSettings = {
+  mode: 'none',
+  selectedItems: [],
+  radiusKm: 1.5,
+  intensity: 0.65,
+};
 
 interface PriorityHeatmapWidgetProps {
   heatmap?: HeatmapSettings;
   onUpdateHeatmap: (updated: Partial<HeatmapSettings>) => void;
 }
 
-export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = ({
+export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = React.memo<PriorityHeatmapWidgetProps>(({
   heatmap: incomingHeatmap,
   onUpdateHeatmap,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const heatmap: HeatmapSettings = incomingHeatmap ?? {
-    mode: 'none',
-    selectedItems: [],
-    radiusKm: 1.5,
-    intensity: 0.65,
-  };
+  const heatmap: HeatmapSettings = incomingHeatmap ?? DEFAULT_HEATMAP;
+  const currentRadius = heatmap.radiusKm ?? 1.5;
 
-  const activeHeatmapItems: PriorityHeatmapItem[] =
-    heatmap.selectedItems && heatmap.selectedItems.length > 0
-      ? heatmap.selectedItems
-      : heatmap.mode && heatmap.mode !== 'none'
-      ? [heatmap.mode as PriorityHeatmapItem]
-      : [];
+  // Buffer slider drags locally to keep 60fps interaction without parent tree churn
+  const [localRadius, setLocalRadius] = useState(currentRadius);
+  const radiusDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onUpdateHeatmapRef = useRef(onUpdateHeatmap);
+  onUpdateHeatmapRef.current = onUpdateHeatmap;
+  const currentRadiusRef = useRef(currentRadius);
+  currentRadiusRef.current = currentRadius;
+
+  useEffect(() => {
+    setLocalRadius(currentRadius);
+  }, [currentRadius]);
+
+  useEffect(() => {
+    return () => {
+      if (radiusDebounceRef.current) {
+        clearTimeout(radiusDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const commitRadius = useCallback((val: number) => {
+    if (radiusDebounceRef.current) {
+      clearTimeout(radiusDebounceRef.current);
+      radiusDebounceRef.current = null;
+    }
+    if (val !== currentRadiusRef.current) {
+      onUpdateHeatmapRef.current({ radiusKm: val });
+    }
+  }, []);
+
+  const handleRadiusChange = useCallback(
+    (newVal: number) => {
+      setLocalRadius(newVal);
+      if (radiusDebounceRef.current) {
+        clearTimeout(radiusDebounceRef.current);
+      }
+      radiusDebounceRef.current = setTimeout(() => {
+        commitRadius(newVal);
+      }, 120);
+    },
+    [commitRadius]
+  );
+
+  const handleRadiusRelease = useCallback(() => {
+    commitRadius(localRadius);
+  }, [commitRadius, localRadius]);
+
+  const activeHeatmapItems = useMemo<PriorityHeatmapItem[]>(() => {
+    if (heatmap.selectedItems && heatmap.selectedItems.length > 0) {
+      return heatmap.selectedItems;
+    }
+    if (heatmap.mode && heatmap.mode !== 'none') {
+      return [heatmap.mode as PriorityHeatmapItem];
+    }
+    return [];
+  }, [heatmap.selectedItems, heatmap.mode]);
 
   const isHeatmapActive = activeHeatmapItems.length > 0;
 
   // Determine current dropdown selection key
-  const currentSelectValue = React.useMemo(() => {
+  const currentSelectValue = useMemo(() => {
     if (!isHeatmapActive) return 'none';
     if (activeHeatmapItems.length === 3) return 'all';
     if (activeHeatmapItems.length === 2 && activeHeatmapItems.includes('ubahn') && activeHeatmapItems.includes('sbahn')) {
@@ -78,7 +130,7 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = ({
     }
   };
 
-  const currentRadius = heatmap.radiusKm ?? 1.5;
+  const currentSelectValueDisplayRadius = localRadius;
 
   return (
     <div className="bg-white dark:bg-[#1a1b1e] rounded-2xl border border-slate-200/90 dark:border-[#2f3336] shadow-2xs overflow-hidden transition-all text-xs">
@@ -106,7 +158,7 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = ({
           {/* Active status indicator badge */}
           {isHeatmapActive ? (
             <span className="text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
-              {currentRadius.toFixed(1)} km
+              {currentSelectValueDisplayRadius.toFixed(1)} km
             </span>
           ) : (
             <span className="text-[11px] font-medium text-slate-400 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-[#25262a]">
@@ -156,13 +208,15 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = ({
                 min="0.5"
                 max="3.0"
                 step="0.25"
-                value={currentRadius}
-                onChange={(e) => onUpdateHeatmap({ radiusKm: parseFloat(e.target.value) })}
+                value={localRadius}
+                onChange={(e) => handleRadiusChange(parseFloat(e.target.value))}
+                onPointerUp={handleRadiusRelease}
+                onKeyUp={handleRadiusRelease}
                 className="w-full accent-amber-600 dark:accent-amber-400 h-1.5 bg-slate-200 dark:bg-[#2f3336] rounded-lg cursor-pointer"
-                title={`Radius: ${currentRadius.toFixed(2)} km`}
+                title={`Radius: ${localRadius.toFixed(2)} km`}
               />
               <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-800 shrink-0">
-                {currentRadius.toFixed(1)}km
+                {localRadius.toFixed(1)}km
               </span>
             </div>
           )}
@@ -170,4 +224,4 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = ({
       )}
     </div>
   );
-};
+});

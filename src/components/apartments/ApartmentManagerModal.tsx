@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo } from 'react';
-import * as turf from '@turf/turf';
+import { area, bbox } from '@turf/turf';
 import { ApartmentListing, IntersectionSubArea, IntersectionAreaStats } from '../../types';
 import {
   validateApartmentDataset,
@@ -39,7 +39,7 @@ interface ApartmentManagerModalProps {
   onRefreshListings?: () => void;
 }
 
-export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = ({
+export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React.memo<ApartmentManagerModalProps>(({
   isOpen,
   onClose,
   listings,
@@ -57,43 +57,55 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = ({
     message?: string;
     errors?: string[];
   } | null>(null);
+  const [jsonText, setJsonText] = useState('');
+  const [jsonInputMode, setJsonInputMode] = useState<'upload' | 'text'>('upload');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Extract individual sub-areas / islands from the intersection
   const subAreas = useMemo(() => {
+    if (!isOpen) return [];
     return extractIntersectionSubAreas(intersection, listings);
-  }, [intersection, listings]);
+  }, [isOpen, intersection, listings]);
 
   const activeSubArea = useMemo<IntersectionSubArea | null>(() => {
     if (!selectedSubAreaId) return null;
     return subAreas.find((sa) => sa.id === selectedSubAreaId) || null;
   }, [subAreas, selectedSubAreaId]);
 
-  if (!isOpen) return null;
-
   // Compute BBOX string based on active sub-area or full intersection
-  let bboxString = '11.535,48.140,11.595,48.175';
-  let activeCenter = { lat: 48.155, lng: 11.565 };
-  let activeRadiusKm = 2;
+  const { bboxString, activeCenter, activeRadiusKm, portalLinks } = useMemo(() => {
+    let nextBboxString = '11.535,48.140,11.595,48.175';
+    let nextCenter = { lat: 48.155, lng: 11.565 };
+    let nextRadiusKm = 2;
 
-  if (activeSubArea) {
-    bboxString = activeSubArea.bbox.map((n) => Math.round(n * 10000) / 10000).join(',');
-    activeCenter = activeSubArea.center;
-    activeRadiusKm = activeSubArea.radiusKm;
-  } else if (intersection) {
-    try {
-      const rawBbox = turf.bbox(intersection as any);
-      bboxString = rawBbox.map((n) => Math.round(n * 10000) / 10000).join(',');
-      activeCenter = { lat: (rawBbox[1] + rawBbox[3]) / 2, lng: (rawBbox[0] + rawBbox[2]) / 2 };
-      const areaM2 = turf.area(intersection as any);
-      activeRadiusKm = Math.max(1, Math.round(Math.sqrt(areaM2 / Math.PI / 1_000_000) * 10) / 10);
-    } catch {}
-  }
+    if (activeSubArea) {
+      nextBboxString = activeSubArea.bbox.map((n) => Math.round(n * 10000) / 10000).join(',');
+      nextCenter = activeSubArea.center;
+      nextRadiusKm = activeSubArea.radiusKm;
+    } else if (isOpen && intersection) {
+      try {
+        const rawBbox = bbox(intersection as any);
+        nextBboxString = rawBbox.map((n) => Math.round(n * 10000) / 10000).join(',');
+        nextCenter = { lat: (rawBbox[1] + rawBbox[3]) / 2, lng: (rawBbox[0] + rawBbox[2]) / 2 };
+        const areaM2 = area(intersection as any);
+        nextRadiusKm = Math.max(1, Math.round(Math.sqrt(areaM2 / Math.PI / 1_000_000) * 10) / 10);
+      } catch {}
+    }
 
-  const portalLinks = activeSubArea
-    ? activeSubArea.portalLinks
-    : getPortalSearchLinks(activeCenter, bboxString.split(',').map(Number) as any, activeRadiusKm);
+    const links = activeSubArea
+      ? activeSubArea.portalLinks
+      : getPortalSearchLinks(nextCenter, nextBboxString.split(',').map(Number) as any, nextRadiusKm);
+
+    return {
+      bboxString: nextBboxString,
+      activeCenter: nextCenter,
+      activeRadiusKm: nextRadiusKm,
+      portalLinks: links,
+    };
+  }, [isOpen, activeSubArea, intersection]);
+
+  if (!isOpen) return null;
 
   const scraperCommand = `node scripts/scrapeApartments.mjs --bbox ${bboxString} --limit 15`;
 
@@ -112,9 +124,6 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = ({
       setTimeout(() => setCopiedCommand(false), 2000);
     } catch {}
   };
-
-  const [jsonText, setJsonText] = useState('');
-  const [jsonInputMode, setJsonInputMode] = useState<'upload' | 'text'>('upload');
 
   const processJsonString = (rawJson: string, sourceLabel: string = 'Eingabe') => {
     try {
@@ -689,4 +698,4 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = ({
       </div>
     </div>
   );
-};
+});
