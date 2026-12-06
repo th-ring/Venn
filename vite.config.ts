@@ -26,29 +26,36 @@ export default defineConfig(() => {
       },
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            const normalizedId = id.replace(/\\/g, '/');
-            if (
-              normalizedId.includes('/node_modules/react/') ||
-              normalizedId.includes('/node_modules/react-dom/') ||
-              normalizedId.includes('/node_modules/scheduler/')
-            ) {
-              return 'vendor-react';
-            }
-            if (
-              normalizedId.includes('/node_modules/leaflet/') ||
-              normalizedId.includes('/node_modules/leaflet.gridlayer.googlemutant/')
-            ) {
-              return 'vendor-leaflet';
-            }
-            if (normalizedId.includes('/node_modules/@turf/')) {
-              return 'vendor-turf';
-            }
-            if (normalizedId.includes('/node_modules/lucide-react/')) {
-              return 'vendor-icons';
-            }
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: 'vendor-leaflet',
+                test: /[\\/]node_modules[\\/]leaflet[\\/]/,
+                priority: 35,
+              },
+              {
+                name: 'vendor-googlemaps',
+                test: /[\\/]node_modules[\\/](@googlemaps[\\/]js-api-loader|leaflet\.gridlayer\.googlemutant)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-turf',
+                test: /[\\/]node_modules[\\/]@turf[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-icons',
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+                priority: 10,
+              },
+            ],
           },
         },
       },

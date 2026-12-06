@@ -1,23 +1,29 @@
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useCommuteFinder } from './hooks/useCommuteFinder';
 import { MapComponent } from './components/MapComponent';
 import { MapErrorBoundary } from './components/MapErrorBoundary';
 import { Sidebar } from './components/Sidebar';
-import { InspectionPanel } from './components/InspectionPanel';
-import { FallbackWarningBanner } from './components/FallbackWarningBanner';
 import { A11yLiveRegion } from './components/a11y/A11yLiveRegion';
 import { OnMapEmptyState } from './components/map/OnMapEmptyState';
 import { UndoToast } from './components/common/UndoToast';
 import { clearIsochroneCache } from './services/isochroneEngine';
 import { saveRentalOverlaySettings } from './services/rentalService';
+import type { CommuteSchedule } from './types';
 import type { SettingsTabId } from './components/settings/SettingsModal';
 import { useTheme } from './hooks/useTheme';
 import {
-  SlidersHorizontal,
   PanelLeftOpen,
   CheckCircle2,
   Loader2,
 } from 'lucide-react';
+
+const InspectionPanel = React.lazy(() =>
+  import('./components/InspectionPanel').then((m) => ({ default: m.InspectionPanel }))
+);
+
+const FallbackWarningBanner = React.lazy(() =>
+  import('./components/FallbackWarningBanner').then((m) => ({ default: m.FallbackWarningBanner }))
+);
 
 const ShareModal = React.lazy(() =>
   import('./components/ShareModal').then((m) => ({ default: m.ShareModal }))
@@ -123,7 +129,37 @@ export default function App() {
     return 450;
   });
 
-  const handleToggleDesktopSidebar = () => {
+  const sidebarWidthSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSidebarWidthRef = useRef<number | null>(null);
+
+  const persistPendingSidebarWidth = useCallback(() => {
+    if (pendingSidebarWidthRef.current !== null) {
+      try {
+        localStorage.setItem('commute_sidebar_width', String(pendingSidebarWidthRef.current));
+      } catch {}
+      pendingSidebarWidthRef.current = null;
+    }
+  }, []);
+
+  const flushSidebarWidth = useCallback(() => {
+    if (sidebarWidthSaveTimerRef.current !== null) {
+      clearTimeout(sidebarWidthSaveTimerRef.current);
+      sidebarWidthSaveTimerRef.current = null;
+    }
+    persistPendingSidebarWidth();
+  }, [persistPendingSidebarWidth]);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushSidebarWidth);
+    window.addEventListener('beforeunload', flushSidebarWidth);
+    return () => {
+      window.removeEventListener('pagehide', flushSidebarWidth);
+      window.removeEventListener('beforeunload', flushSidebarWidth);
+      flushSidebarWidth();
+    };
+  }, [flushSidebarWidth]);
+
+  const handleToggleDesktopSidebar = useCallback(() => {
     setIsDesktopSidebarOpen((prev) => {
       const next = !prev;
       try {
@@ -131,14 +167,19 @@ export default function App() {
       } catch {}
       return next;
     });
-  };
+  }, []);
 
-  const handleResizeSidebarWidth = (newWidth: number) => {
+  const handleResizeSidebarWidth = useCallback((newWidth: number) => {
     setSidebarWidth(newWidth);
-    try {
-      localStorage.setItem('commute_sidebar_width', String(newWidth));
-    } catch {}
-  };
+    pendingSidebarWidthRef.current = newWidth;
+    if (sidebarWidthSaveTimerRef.current !== null) {
+      clearTimeout(sidebarWidthSaveTimerRef.current);
+    }
+    sidebarWidthSaveTimerRef.current = setTimeout(() => {
+      sidebarWidthSaveTimerRef.current = null;
+      persistPendingSidebarWidth();
+    }, 250);
+  }, [persistPendingSidebarWidth]);
 
   // Keyboard shortcut: Ctrl+B or Cmd+B to toggle sidebar
   useEffect(() => {
@@ -150,7 +191,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [handleToggleDesktopSidebar]);
 
   const handleOpenSettings = useCallback((tab: SettingsTabId = 'basemap') => {
     setSettingsModalTab(tab);
@@ -231,6 +272,68 @@ export default function App() {
     setIsMobileSidebarOpen(false);
   }, []);
 
+  const handleToggleAutoUpdate = useCallback(() => {
+    setAutoUpdate((prev) => !prev);
+  }, [setAutoUpdate]);
+
+  const handleChangeSchedule = useCallback(
+    (upd: Partial<CommuteSchedule>) => {
+      setSchedule((prev) => ({ ...prev, ...upd }));
+    },
+    [setSchedule]
+  );
+
+  const handleRefreshIsochrones = useCallback(() => {
+    runCalculation();
+  }, [runCalculation]);
+
+  const handleOpenShareModal = useCallback(() => {
+    setIsShareModalOpen(true);
+  }, []);
+
+  const handleCloseShareModal = useCallback(() => {
+    setIsShareModalOpen(false);
+  }, []);
+
+  const handleCloseMobileSidebar = useCallback(() => {
+    setIsMobileSidebarOpen(false);
+  }, []);
+
+  const handleExpandSidebar = useCallback(() => {
+    setIsDesktopSidebarOpen(true);
+    setIsMobileSidebarOpen(true);
+    try {
+      localStorage.setItem('commute_sidebar_open', 'true');
+    } catch {}
+  }, []);
+
+  const handleOpenApartmentManager = useCallback(() => {
+    setIsApartmentManagerOpen(true);
+  }, []);
+
+  const handleCloseApartmentManager = useCallback(() => {
+    setIsApartmentManagerOpen(false);
+  }, []);
+
+  const handleRetryFallback = useCallback(() => {
+    clearIsochroneCache();
+    runCalculation();
+  }, [runCalculation]);
+
+  const handleCloseInspection = useCallback(() => {
+    setInspectionPoint(null);
+  }, [setInspectionPoint]);
+
+  const activeProfiles = useMemo(() => profiles.filter((p) => p.visible), [profiles]);
+  const intersectionFeature = useMemo(
+    () => result?.intersection || result?.rawIntersection || null,
+    [result?.intersection, result?.rawIntersection]
+  );
+  const hasFallbackAlerts = Boolean(result?.fallbackAlerts && result.fallbackAlerts.length > 0);
+  const showRentalInfoInInspection = Boolean(
+    schedule.options?.rentalOverlay?.enabled && !hiddenLayers.has('rental')
+  );
+
   return (
     <div className="fixed inset-0 flex h-full w-full max-w-full overflow-hidden bg-slate-100 dark:bg-[#131314] text-slate-900 dark:text-[#e3e3e3] font-sans antialiased">
       {/* Sidebar with Inputs, Controls, Presets & Settings */}
@@ -241,18 +344,18 @@ export default function App() {
         isCalculating={isCalculating}
         isPending={isPending}
         autoUpdate={autoUpdate}
-        onToggleAutoUpdate={() => setAutoUpdate((prev) => !prev)}
+        onToggleAutoUpdate={handleToggleAutoUpdate}
         lastCalculatedAt={lastCalculatedAt}
         onUpdateProfile={handleUpdateProfile}
         onAddProfile={handleAddProfile}
         onRemoveProfile={handleRemoveProfile}
-        onChangeSchedule={(upd) => setSchedule((prev) => ({ ...prev, ...upd }))}
+        onChangeSchedule={handleChangeSchedule}
         onApplySuggestion={handleApplySuggestion}
-        onOpenShareModal={() => setIsShareModalOpen(true)}
+        onOpenShareModal={handleOpenShareModal}
         onOpenSettings={handleOpenSettings}
-        onRefreshIsochrones={() => runCalculation()}
+        onRefreshIsochrones={handleRefreshIsochrones}
         isMobileOpen={isMobileSidebarOpen}
-        onToggleMobile={() => setIsMobileSidebarOpen(false)}
+        onToggleMobile={handleCloseMobileSidebar}
         onlyResidential={onlyResidential}
         onToggleOnlyResidential={handleToggleOnlyResidential}
         showOnlyIntersection={showOnlyIntersection}
@@ -265,7 +368,7 @@ export default function App() {
         onToggleDesktopCollapse={handleToggleDesktopSidebar}
         sidebarWidth={sidebarWidth}
         onResizeWidth={handleResizeSidebarWidth}
-        onOpenApartmentManager={() => setIsApartmentManagerOpen(true)}
+        onOpenApartmentManager={handleOpenApartmentManager}
         apartmentsCount={apartments.length}
         onOpenWalkthrough={handleOpenWalkthrough}
       />
@@ -282,13 +385,7 @@ export default function App() {
             <button
               id="btn-expand-sidebar"
               type="button"
-              onClick={() => {
-                setIsDesktopSidebarOpen(true);
-                setIsMobileSidebarOpen(true);
-                try {
-                  localStorage.setItem('commute_sidebar_open', 'true');
-                } catch {}
-              }}
+              onClick={handleExpandSidebar}
               className="bg-white/95 dark:bg-[#1e1f20]/95 hover:bg-slate-50 dark:hover:bg-[#282a2c] text-slate-800 dark:text-[#e3e3e3] hover:text-blue-700 dark:hover:text-[#8ab4f8] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full shadow-md border border-slate-200/90 dark:border-[#3c4043] backdrop-blur-md flex items-center gap-1.5 sm:gap-2 text-xs font-bold cursor-pointer transition-colors group max-w-[calc(100vw-110px)] sm:max-w-none"
               title="Seitenleiste einblenden (Strg+B)"
             >
@@ -329,13 +426,10 @@ export default function App() {
         {/* On-Map Empty State Guidance (DIN EN ISO 9241-110) */}
         <OnMapEmptyState
           emptyIntersection={!!result?.emptyIntersection}
-          activeProfiles={profiles.filter((p) => p.visible)}
+          activeProfiles={activeProfiles}
           suggestions={result?.suggestions || []}
           onApplySuggestion={handleApplySuggestion}
-          onOpenSidebar={() => {
-            setIsDesktopSidebarOpen(true);
-            setIsMobileSidebarOpen(true);
-          }}
+          onOpenSidebar={handleEnsureSidebarOpen}
         />
 
         {/* Reversible Action Toast (DIN EN ISO 9241-110) */}
@@ -346,14 +440,15 @@ export default function App() {
         />
 
         {/* Prominent Fallback Warning Banner if an online API fails */}
-        <FallbackWarningBanner
-          alerts={result?.fallbackAlerts}
-          onOpenSettings={handleOpenSettings}
-          onRetry={() => {
-            clearIsochroneCache();
-            runCalculation();
-          }}
-        />
+        {hasFallbackAlerts && (
+          <Suspense fallback={null}>
+            <FallbackWarningBanner
+              alerts={result?.fallbackAlerts}
+              onOpenSettings={handleOpenSettings}
+              onRetry={handleRetryFallback}
+            />
+          </Suspense>
+        )}
 
         {/* Leaflet Map with Controls wrapped in Error Boundary */}
         <MapErrorBoundary>
@@ -391,7 +486,7 @@ export default function App() {
             apartmentListings={apartments}
             selectedApartmentId={selectedApartmentId || undefined}
             onSelectApartment={handleSelectApartment}
-            onOpenApartmentManager={() => setIsApartmentManagerOpen(true)}
+            onOpenApartmentManager={handleOpenApartmentManager}
             isInspectionActive={Boolean(inspectionPoint)}
             activeRoutes={activeRoutes}
           />
@@ -401,24 +496,24 @@ export default function App() {
         {inspectionPoint && (
           <div className="absolute bottom-0 inset-x-0 sm:bottom-6 sm:inset-x-auto sm:right-6 z-20 sm:max-w-lg w-full px-2 sm:px-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-0 pointer-events-none">
             <div className="pointer-events-auto">
-              <InspectionPanel
-                inspection={inspectionPoint}
-                onClose={() => setInspectionPoint(null)}
-                showRentalInfo={Boolean(
-                  schedule.options?.rentalOverlay?.enabled && !hiddenLayers.has('rental')
-                )}
-                allListings={apartments}
-                intersectionFeature={result?.intersection || result?.rawIntersection || null}
-                profiles={profiles}
-                schedule={schedule}
-                onSelectApartment={handleSelectApartment}
-                onOpenApartmentManager={() => setIsApartmentManagerOpen(true)}
-                activeRoutes={activeRoutes}
-                onRequestCalculateRoute={handleCalculateRoutes}
-                onClearRoutes={handleClearRoutes}
-                isCalculatingRoute={isCalculatingRoutes}
-                routeError={routeCalculationError}
-              />
+              <Suspense fallback={null}>
+                <InspectionPanel
+                  inspection={inspectionPoint}
+                  onClose={handleCloseInspection}
+                  showRentalInfo={showRentalInfoInInspection}
+                  allListings={apartments}
+                  intersectionFeature={intersectionFeature}
+                  profiles={profiles}
+                  schedule={schedule}
+                  onSelectApartment={handleSelectApartment}
+                  onOpenApartmentManager={handleOpenApartmentManager}
+                  activeRoutes={activeRoutes}
+                  onRequestCalculateRoute={handleCalculateRoutes}
+                  onClearRoutes={handleClearRoutes}
+                  isCalculatingRoute={isCalculatingRoutes}
+                  routeError={routeCalculationError}
+                />
+              </Suspense>
             </div>
           </div>
         )}
@@ -430,7 +525,7 @@ export default function App() {
         <Suspense fallback={null}>
           <ShareModal
             isOpen={isShareModalOpen}
-            onClose={() => setIsShareModalOpen(false)}
+            onClose={handleCloseShareModal}
             profiles={profiles}
             schedule={schedule}
             fullConfig={currentFullConfig}
@@ -446,7 +541,7 @@ export default function App() {
             isOpen={isSettingsModalOpen}
             onClose={handleCloseSettings}
             schedule={schedule}
-            onChangeSchedule={(upd) => setSchedule((prev) => ({ ...prev, ...upd }))}
+            onChangeSchedule={handleChangeSchedule}
             onRefreshIsochrones={runCalculation}
             onBasemapChange={handleBasemapChange}
             showOnlyIntersection={showOnlyIntersection}
@@ -461,9 +556,9 @@ export default function App() {
         <Suspense fallback={null}>
           <ApartmentManagerModal
             isOpen={isApartmentManagerOpen}
-            onClose={() => setIsApartmentManagerOpen(false)}
+            onClose={handleCloseApartmentManager}
             listings={apartments}
-            intersection={result?.intersection || result?.rawIntersection || null}
+            intersection={intersectionFeature}
             intersectionStats={inspectionPoint?.intersectionStats}
             onRefreshListings={handleReloadApartments}
           />
