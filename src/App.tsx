@@ -15,6 +15,8 @@ import {
   PanelLeftOpen,
   CheckCircle2,
   Loader2,
+  AlertCircle,
+  Key,
 } from 'lucide-react';
 
 const InspectionPanel = React.lazy(() =>
@@ -105,6 +107,7 @@ export default function App() {
   const [isApartmentManagerOpen, setIsApartmentManagerOpen] = useState(false);
   const [settingsModalTab, setSettingsModalTab] = useState<SettingsTabId>('basemap');
   const [isWalkthroughOpen, setIsWalkthroughOpen] = useState(false);
+  const [basemapError, setBasemapError] = useState<string | null>(null);
 
   // Desktop sidebar collapse state (persisted)
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState<boolean>(() => {
@@ -423,14 +426,44 @@ export default function App() {
           isCalculating={isCalculating}
         />
 
-        {/* On-Map Empty State Guidance (DIN EN ISO 9241-110) */}
-        <OnMapEmptyState
-          emptyIntersection={!!result?.emptyIntersection}
-          activeProfiles={activeProfiles}
-          suggestions={result?.suggestions || []}
-          onApplySuggestion={handleApplySuggestion}
-          onOpenSidebar={handleEnsureSidebarOpen}
-        />
+        {/* Coordinated Top-Center Map Banners (prevents overlaps & mobile capsule collisions) */}
+        <div className="absolute top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-xl flex flex-col items-center gap-2 pointer-events-none">
+          {/* Prominent Fallback Warning Banner if an online API fails */}
+          {hasFallbackAlerts && (
+            <Suspense fallback={null}>
+              <FallbackWarningBanner
+                alerts={result?.fallbackAlerts}
+                onOpenSettings={handleOpenSettings}
+                onRetry={handleRetryFallback}
+              />
+            </Suspense>
+          )}
+
+          {/* Floating Basemap Warning / Error Banner if Key is Missing */}
+          {basemapError && (
+            <div className="pointer-events-auto w-full max-w-md flex items-center gap-3 bg-amber-950/90 text-white px-4 py-2 rounded-2xl shadow-xl border border-amber-600/50 backdrop-blur-md text-xs animate-in fade-in duration-200">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="flex-1 leading-snug">{basemapError}</div>
+              <button
+                type="button"
+                onClick={handleOpenApiKeySettings}
+                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1 rounded-full text-[11px] shrink-0 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+              >
+                <Key className="w-3 h-3" />
+                <span>Key eingeben</span>
+              </button>
+            </div>
+          )}
+
+          {/* On-Map Empty State Guidance (DIN EN ISO 9241-110) — suppressed when API fallback alert is active */}
+          <OnMapEmptyState
+            emptyIntersection={Boolean(result?.emptyIntersection) && !hasFallbackAlerts}
+            activeProfiles={activeProfiles}
+            suggestions={result?.suggestions || []}
+            onApplySuggestion={handleApplySuggestion}
+            onOpenSidebar={handleEnsureSidebarOpen}
+          />
+        </div>
 
         {/* Reversible Action Toast (DIN EN ISO 9241-110) */}
         <UndoToast
@@ -439,16 +472,6 @@ export default function App() {
           onClose={handleDismissUndoToast}
         />
 
-        {/* Prominent Fallback Warning Banner if an online API fails */}
-        {hasFallbackAlerts && (
-          <Suspense fallback={null}>
-            <FallbackWarningBanner
-              alerts={result?.fallbackAlerts}
-              onOpenSettings={handleOpenSettings}
-              onRetry={handleRetryFallback}
-            />
-          </Suspense>
-        )}
 
         {/* Leaflet Map with Controls wrapped in Error Boundary */}
         <MapErrorBoundary>
@@ -489,6 +512,7 @@ export default function App() {
             onOpenApartmentManager={handleOpenApartmentManager}
             isInspectionActive={Boolean(inspectionPoint)}
             activeRoutes={activeRoutes}
+            onBasemapErrorChange={setBasemapError}
           />
         </MapErrorBoundary>
 

@@ -34,7 +34,7 @@ export const OnMapEmptyState: React.FC<OnMapEmptyStateProps> = React.memo(({
   return (
     <div
       role="alert"
-      className="absolute top-20 sm:top-16 left-1/2 -translate-x-1/2 z-30 w-[92%] sm:w-auto max-w-lg bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md rounded-2xl shadow-2xl border border-amber-300 dark:border-amber-600/60 p-3.5 sm:p-4 animate-in fade-in zoom-in-95 duration-200"
+      className="w-full max-w-lg bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md rounded-2xl shadow-2xl border border-amber-300 dark:border-amber-600/60 p-3.5 sm:p-4 animate-in fade-in zoom-in-95 duration-200 pointer-events-auto"
     >
       <div className="flex items-start gap-3">
         <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayerId,
   PoiIconSettings,
@@ -128,7 +128,20 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
   showQuickAccess = true,
   onToggleShowQuickAccess,
 }) => {
-  const [expandedLayer, setExpandedLayer] = useState<LayerId | null>('heatmap');
+  const [expandedLayer, setExpandedLayer] = useState<LayerId | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (document.querySelector('[aria-modal="true"]')) return;
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   const toggleExpand = useCallback((id: LayerId) => {
     setExpandedLayer((prev) => (prev === id ? null : id));
@@ -196,7 +209,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
           title: 'Prüfpunkt & Fahrzeiten',
           subtitle: 'Klick-Inspektor für Wohnortprüfung',
           icon: MapPin,
-          color: 'text-rose-600 bg-rose-50 border-rose-200',
+          color: 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/70',
           canMove: false,
         };
       case 'persons':
@@ -204,7 +217,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
           title: 'Referenzorte (Personen-Pins)',
           subtitle: `${visibleProfilesCount} von ${profiles.length} Pins sichtbar`,
           icon: Users,
-          color: 'text-indigo-600 bg-indigo-50 border-indigo-200',
+          color: 'text-indigo-600 bg-indigo-50 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800/70',
           canMove: true,
         };
       case 'apartments': {
@@ -216,7 +229,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
               ? `${total} Angebote (${insideCount} im Treffbereich)`
               : 'Keine Angebote geladen',
           icon: Building2,
-          color: 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800',
+          color: 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/70',
           canMove: true,
         };
       }
@@ -233,7 +246,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
                 .join(', ') || 'Keine ausgewählt'
             : 'Icons ausgeblendet',
           icon: Train,
-          color: 'text-sky-600 bg-sky-50 border-sky-200',
+          color: 'text-sky-600 bg-sky-50 border-sky-200 dark:bg-sky-950/40 dark:text-sky-400 dark:border-sky-800/70',
           canMove: true,
         };
       case 'intersection':
@@ -243,7 +256,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
             ? `${onlyResidential ? 'Wohnbereich' : 'Schnittmenge'} (~${intersectionAreaKm2 ?? 0} km²)`
             : 'Keine Schnittmenge',
           icon: Focus,
-          color: 'text-emerald-600 bg-emerald-50 border-emerald-200',
+          color: 'text-emerald-600 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800/70',
           canMove: true,
         };
       case 'heatmap': {
@@ -260,7 +273,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
           title: 'Prioritäts-Heatmap',
           subtitle: modeName,
           icon: Flame,
-          color: 'text-amber-600 bg-amber-50 border-amber-200',
+          color: 'text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800/70',
           canMove: true,
         };
       }
@@ -269,7 +282,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
           title: 'Einzel-Isochronen',
           subtitle: `${profiles.length} Fahrzeit-Polygone`,
           icon: Layers,
-          color: 'text-blue-600 bg-blue-50 border-blue-200',
+          color: 'text-blue-600 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:text-[#8ab4f8] dark:border-blue-800/70',
           canMove: true,
         };
       case 'rental':
@@ -279,7 +292,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
             ? `Ø Kaltmiete (${Math.round((rentalSettings.opacity ?? 0.35) * 100)}% Deckkraft)`
             : 'Mietdaten inaktiv',
           icon: Euro,
-          color: 'text-purple-600 bg-purple-50 border-purple-200',
+          color: 'text-purple-600 bg-purple-50 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800/70',
           canMove: true,
         };
       case 'basemap': {
@@ -310,7 +323,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
           title: 'Hintergrundkarte',
           subtitle: `${platformLabel} • ${variantLabel}${railwaySuffix}`,
           icon: MapIcon,
-          color: 'text-slate-600 bg-slate-100 border-slate-200',
+          color: 'text-slate-600 bg-slate-100 border-slate-200 dark:bg-slate-800/40 dark:text-slate-300 dark:border-slate-700/70',
           canMove: false,
         };
       }
@@ -336,7 +349,11 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
         aria-hidden="true"
       />
 
-      <div className="fixed inset-x-0 bottom-0 top-14 sm:top-[max(1rem,env(safe-area-inset-top))] sm:bottom-4 sm:left-auto sm:right-[max(1rem,env(safe-area-inset-right))] sm:w-96 z-40 bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-slate-200/90 dark:border-[#3c4043] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 sm:slide-in-from-right-4 duration-200 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0">
+      <div
+        role="dialog"
+        aria-label="Karten-Ebenen und Filter"
+        className="fixed inset-x-0 bottom-0 top-14 sm:top-[max(1rem,env(safe-area-inset-top))] sm:bottom-4 sm:left-auto sm:right-[max(1rem,env(safe-area-inset-right))] sm:w-96 z-40 bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-slate-200/90 dark:border-[#3c4043] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 sm:slide-in-from-right-4 duration-200 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0"
+      >
         {/* Mobile Grabber Handle */}
         <div className="w-10 h-1 bg-slate-300 dark:bg-[#5f6368] rounded-full mx-auto my-2 sm:hidden shrink-0" />
 
@@ -435,7 +452,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
       </div>
 
       {/* Scrollable Layer Stack List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className="flex-1 overflow-y-auto touch-scroll-y p-3 space-y-2">
         {layerOrder.map((layerId, index) => {
           const meta = getLayerMeta(layerId);
           const Icon = meta.icon;

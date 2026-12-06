@@ -168,6 +168,12 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = React
 
           <button
             type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsCollapsed((prev) => !prev);
+            }}
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Prioritäts-Heatmap aufklappen' : 'Prioritäts-Heatmap einklappen'}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg transition-colors cursor-pointer"
             title={isCollapsed ? 'Aufklappen' : 'Einklappen'}
           >
@@ -184,14 +190,15 @@ export const PriorityHeatmapWidget: React.FC<PriorityHeatmapWidgetProps> = React
               id="select-heatmap-mode"
               value={currentSelectValue}
               onChange={(e) => handleSelectHeatmapMode(e.target.value)}
+              aria-label="Prioritäts-Heatmap auswählen"
               className="w-full bg-slate-50 dark:bg-[#121315] hover:bg-slate-100/80 dark:hover:bg-[#25262a] border border-slate-200/80 dark:border-[#2f3336] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-[#e8eaed] cursor-pointer focus:ring-1 focus:ring-amber-500 transition-colors"
             >
               <option value="none">Keine Heatmap (Aus)</option>
-              <option value="ubahn">🚇 U-Bahn Stationen</option>
-              <option value="sbahn">🚆 S-Bahn Stationen</option>
-              <option value="highway">🛣️ Autobahnanschlüsse</option>
-              <option value="combo">★ U- + S-Bahn (Kombi)</option>
-              <option value="all">★ Alle (U, S & Autobahn)</option>
+              <option value="ubahn">U-Bahn-Stationen</option>
+              <option value="sbahn">S-Bahn-Stationen</option>
+              <option value="highway">Autobahnanschlüsse</option>
+              <option value="combo">U- &amp; S-Bahn (Kombination)</option>
+              <option value="all">Alle (U-Bahn, S-Bahn &amp; Autobahn)</option>
               {currentSelectValue === 'custom' && (
                 <option value="custom">Benutzerdefiniert</option>
               )}

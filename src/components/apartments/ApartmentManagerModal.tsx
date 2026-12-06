@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { area, bbox } from '@turf/turf';
 import { ApartmentListing, IntersectionSubArea, IntersectionAreaStats } from '../../types';
 import {
@@ -61,6 +61,17 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React
   const [jsonInputMode, setJsonInputMode] = useState<'upload' | 'text'>('upload');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Extract individual sub-areas / islands from the intersection
   const subAreas = useMemo(() => {
@@ -218,16 +229,25 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React
   };
 
   return (
-    <div className="fixed inset-0 z-[1200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-[#1e1f20] rounded-3xl border border-slate-200 dark:border-[#3c4043] shadow-2xl max-w-2xl w-full max-h-[92dvh] sm:max-h-[90vh] overflow-hidden flex flex-col">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="apartment-manager-title"
+        className="bg-white dark:bg-[#1e1f20] rounded-3xl border border-slate-200 dark:border-[#3c4043] shadow-2xl max-w-2xl w-full max-h-[92dvh] sm:max-h-[90vh] overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-[#3c4043] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-[#3c4043] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-2 sm:p-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 shrink-0">
               <Home className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+              <h3 id="apartment-manager-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                 Wohnungsangebote & Ingestion-Manager
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-[#9aa0a6] truncate">
@@ -239,6 +259,7 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React
           <button
             type="button"
             onClick={onClose}
+            aria-label="Wohnungsmanager schließen"
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#282a2c] transition-colors shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -246,7 +267,7 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-sm">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 touch-scroll-y space-y-5 text-sm">
           {/* Status Message Alert */}
           {importStatus && (
             <div
@@ -685,14 +706,14 @@ export const ApartmentManagerModal: React.FC<ApartmentManagerModalProps> = React
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 dark:bg-[#131314] border-t border-slate-200 dark:border-[#3c4043] flex items-center justify-end">
+        {/* Sticky Footer */}
+        <div className="sticky bottom-0 shrink-0 px-4 sm:px-6 py-3 bg-slate-50 dark:bg-[#131314] border-t border-slate-200 dark:border-[#3c4043] flex items-center justify-end pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold text-xs hover:bg-slate-800 transition-colors cursor-pointer"
+            className="px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white dark:bg-[#8ab4f8] dark:hover:bg-[#aecbfa] dark:text-[#131314] font-medium text-xs transition-colors cursor-pointer shadow-2xs"
           >
-            Schließen
+            Fertig
           </button>
         </div>
       </div>

@@ -11,7 +11,6 @@ import {
   ApartmentFilterSettings,
 } from '../../types';
 import { getGoogleMapsApiKey, getOrsApiKey } from '../../services/isochroneEngine';
-import { RENTAL_LEGEND_TIERS } from '../../services/rentalService';
 import {
   Layers,
   Map as MapIcon,
@@ -300,6 +299,27 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
     ]
   );
 
+  const getQuickAccessBtnClass = (
+    isActive: boolean,
+    activeClass: string,
+    disabled = false
+  ) =>
+    `w-10 h-10 shrink-0 flex items-center justify-center transition-colors relative ${
+      disabled
+        ? 'text-slate-300 dark:text-[#3c4043] cursor-not-allowed opacity-50'
+        : isActive
+        ? `${activeClass} cursor-pointer`
+        : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed] cursor-pointer'
+    }`;
+
+  const renderActiveIndicator = (isActive: boolean) =>
+    isActive ? (
+      <span
+        aria-hidden="true"
+        className="absolute left-0.5 top-1/2 -translate-y-1/2 w-0.5 h-4 rounded-full bg-current opacity-85"
+      />
+    ) : null;
+
   const renderQuickAccessButton = (layerId: LayerId) => {
     switch (layerId) {
       case 'inspection': {
@@ -309,18 +329,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="inspection"
             id="btn-toggle-inspection-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={() => onToggleLayerVisibility('inspection')}
             title={
               isActive
                 ? 'Standort-Inspektor aktiv (Klick zum Ausblenden)'
                 : 'Standort-Inspektor einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <MapPin className="w-4 h-4" />
           </button>
         );
@@ -332,18 +353,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="persons"
             id="btn-toggle-persons-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={() => onToggleLayerVisibility('persons')}
             title={
               isActive
                 ? 'Referenzorte (Personen-Pins) ausblenden'
                 : 'Referenzorte (Personen-Pins) einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Users className="w-4 h-4" />
           </button>
         );
@@ -355,18 +377,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="apartments"
             id="btn-toggle-apartments-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={() => onToggleLayerVisibility('apartments')}
             title={
               !hiddenLayers.has('apartments')
                 ? `Wohnungs-Pins ausblenden (${apartmentListings.length} Angebote aktiv)`
                 : `Wohnungs-Pins einblenden (${apartmentListings.length} Angebote verfügbar)`
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer relative ${
-              isActive
-                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Building2 className="w-4 h-4" />
             {apartmentListings.length > 0 && (
               <span className="absolute top-1 right-1 w-3.5 h-3.5 bg-rose-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center leading-none">
@@ -383,18 +406,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="poi_icons"
             id="btn-toggle-poi-icons-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={() => onUpdatePoiIcons({ visible: !poiIconSettings.visible })}
             title={
               isActive
                 ? 'Haltestellen & Knoten (Icons) ausblenden'
                 : 'Haltestellen & Knoten (Icons) einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Train className="w-4 h-4" />
           </button>
         );
@@ -406,6 +430,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="intersection"
             id="btn-toggle-intersection-layer"
             type="button"
+            aria-pressed={isActive}
             disabled={!hasIntersection}
             onClick={onToggleIntersectionLayer}
             title={
@@ -415,27 +440,29 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
                 ? 'Gemeinsamen Treffbereich ausblenden'
                 : 'Gemeinsamen Treffbereich einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors ${
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400',
               !hasIntersection
-                ? 'text-slate-300 dark:text-[#3c4043] cursor-not-allowed opacity-50'
-                : isActive
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 cursor-pointer'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed] cursor-pointer'
-            }`}
+            )}
           >
+            {renderActiveIndicator(isActive && hasIntersection)}
             <Focus className="w-4 h-4" />
           </button>
         );
       }
       case 'heatmap': {
-        const isActive =
-          heatmapSettings && heatmapSettings.mode !== 'none' && !hiddenLayers.has('heatmap');
+        const isActive = Boolean(
+          heatmapSettings && heatmapSettings.mode !== 'none' && !hiddenLayers.has('heatmap')
+        );
+        const isDisabled = !hasIntersection && !onUpdateHeatmap;
         return (
           <button
             key="heatmap"
             id="btn-toggle-heatmap"
             type="button"
-            disabled={!hasIntersection && !onUpdateHeatmap}
+            aria-pressed={isActive}
+            disabled={isDisabled}
             onClick={() => {
               if (!onUpdateHeatmap) return;
               const current = heatmapSettings?.mode || 'none';
@@ -460,14 +487,13 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
                   } aktiv (Klicken zum Durchschalten)`
                 : 'Prioritäts-Heatmap aktivieren (U-Bahn / S-Bahn / Autobahn)'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors ${
-              !hasIntersection && !onUpdateHeatmap
-                ? 'text-slate-300 dark:text-[#3c4043] cursor-not-allowed opacity-50'
-                : isActive
-                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 cursor-pointer'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed] cursor-pointer'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400',
+              isDisabled
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Flame className="w-4 h-4" />
           </button>
         );
@@ -479,29 +505,31 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="isochrones"
             id="btn-toggle-isochrones-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={onToggleIndividualIsochrones}
             title={
               isActive
                 ? 'Einzel-Isochronen ausblenden'
                 : 'Einzel-Isochronen einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-[#8ab4f8]'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-[#8ab4f8]'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Layers className="w-4 h-4" />
           </button>
         );
       }
       case 'rental': {
-        const isActive = rentalSettings?.enabled && !hiddenLayers.has('rental');
+        const isActive = Boolean(rentalSettings?.enabled && !hiddenLayers.has('rental'));
         return (
           <button
             key="rental"
             id="btn-toggle-rental-overlay"
             type="button"
+            aria-pressed={isActive}
             onClick={() =>
               onUpdateRentalOverlay?.({
                 enabled: !rentalSettings?.enabled,
@@ -512,12 +540,12 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
                 ? 'Mietspiegel-Choropleth ausblenden (München)'
                 : 'Mietspiegel & Kaltmiete (€/m²) einblenden (München Open Data)'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-400'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <Euro className="w-4 h-4" />
           </button>
         );
@@ -529,18 +557,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
             key="basemap"
             id="btn-toggle-basemap-layer"
             type="button"
+            aria-pressed={isActive}
             onClick={() => onToggleLayerVisibility('basemap')}
             title={
               isActive
                 ? 'Hintergrundkarte ausblenden'
                 : 'Hintergrundkarte einblenden'
             }
-            className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-slate-100 dark:bg-[#3c4043] text-slate-800 dark:text-[#e8eaed]'
-                : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-            }`}
+            className={getQuickAccessBtnClass(
+              isActive,
+              'bg-slate-100 dark:bg-[#3c4043] text-slate-800 dark:text-[#e8eaed]'
+            )}
           >
+            {renderActiveIndicator(isActive)}
             <MapIcon className="w-4 h-4" />
           </button>
         );
@@ -583,7 +612,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
 
         {/* Action Controls Column (Floating Dock) */}
         {!isLayerPanelOpen && isQuickAccessVisible && (
-          <div className="bg-white/95 dark:bg-[#1e1f20]/95 rounded-2xl shadow-md border border-slate-200/80 dark:border-[#3c4043] flex flex-col divide-y divide-slate-100 dark:divide-[#3c4043] overflow-hidden backdrop-blur-md animate-in fade-in duration-150 max-h-[calc(100vh-6.5rem)] overflow-y-auto scrollbar-none">
+          <div className="bg-white/95 dark:bg-[#1e1f20]/95 rounded-2xl shadow-md border border-slate-200/80 dark:border-[#3c4043] flex flex-col divide-y divide-slate-100 dark:divide-[#3c4043] overflow-x-hidden overflow-y-auto touch-scroll-y no-scrollbar backdrop-blur-md animate-in fade-in duration-150 max-h-[calc(100vh-6.5rem)]">
             {/* Quick-Access Icon for each layer in layerOrder */}
             {layerOrder.map((layerId) => renderQuickAccessButton(layerId))}
 
@@ -592,18 +621,19 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
               <button
                 id="btn-toggle-residential"
                 type="button"
+                aria-pressed={onlyResidential}
                 onClick={onToggleOnlyResidential}
                 title={
                   onlyResidential
                     ? 'Wohngebiets-Filter aktiv (Klicken für gesamte Fläche)'
                     : 'Auf Wohnbereich reduzieren (Forste, Seen & Industrie ausfiltern)'
                 }
-                className={`w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center transition-colors cursor-pointer ${
-                  onlyResidential
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
-                    : 'text-slate-400 dark:text-[#5f6368] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-700 dark:hover:text-[#e8eaed]'
-                }`}
+                className={getQuickAccessBtnClass(
+                  onlyResidential,
+                  'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
+                )}
               >
+                {renderActiveIndicator(onlyResidential)}
                 <Home className="w-4 h-4" />
               </button>
             )}
@@ -614,7 +644,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
               type="button"
               onClick={onFitBounds}
               title="Gesamten Suchbereich zentrieren"
-              className="w-9.5 h-9.5 sm:w-10 sm:h-10 flex items-center justify-center text-slate-600 dark:text-[#9aa0a6] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-900 dark:hover:text-[#e8eaed] transition-colors cursor-pointer"
+              className="w-10 h-10 shrink-0 flex items-center justify-center text-slate-600 dark:text-[#9aa0a6] hover:bg-slate-100 dark:hover:bg-[#282a2c] hover:text-slate-900 dark:hover:text-[#e8eaed] transition-colors cursor-pointer"
             >
               <Crosshair className="w-4 h-4" />
             </button>
@@ -666,60 +696,6 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
         onUpdateApartmentFilter={onUpdateApartmentFilter}
         intersectionFeature={intersectionFeature}
       />
-
-      {/* Active "Nur überlagerter Treffbereich" Floating Banner */}
-      {isOnlyIntersectionActive && hasIntersection && onToggleOnlyIntersection && (
-        <div
-          className={`absolute bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+3rem))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full shadow-md border border-emerald-300 dark:border-emerald-700 items-center gap-2 text-xs text-emerald-950 dark:text-emerald-300 animate-in fade-in duration-150 ${
-            isInspectionActive ? 'hidden sm:flex' : 'flex'
-          }`}
-        >
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-300 dark:ring-emerald-700 shrink-0" />
-          <span className="font-semibold truncate">Nur Treffbereich (Grün)</span>
-          <button
-            type="button"
-            onClick={onToggleOnlyIntersection}
-            className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-950 dark:hover:text-emerald-200 underline cursor-pointer ml-1 shrink-0"
-          >
-            Alle einblenden
-          </button>
-        </div>
-      )}
-
-      {/* Active Mietspiegel Legend Floating Banner */}
-      {rentalSettings?.enabled && (
-        <div
-          className={`absolute ${
-            isOnlyIntersectionActive && hasIntersection && onToggleOnlyIntersection
-              ? 'bottom-[max(6.75rem,calc(env(safe-area-inset-bottom)+6.25rem))]'
-              : 'bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+3rem))]'
-          } left-[max(0.75rem,env(safe-area-inset-left))] z-20 bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md px-3 py-2 rounded-2xl shadow-lg border border-slate-200/90 dark:border-[#3c4043] flex-col gap-1.5 text-xs text-slate-800 dark:text-[#e3e3e3] animate-in fade-in slide-in-from-bottom-2 duration-150 max-w-[calc(100vw-1.5rem)] sm:max-w-xs ${
-            isInspectionActive ? 'hidden sm:flex' : 'flex'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-[#3c4043] pb-1">
-            <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-[#e3e3e3] text-[11px]">
-              <Euro className="w-3.5 h-3.5 text-blue-600 dark:text-[#8ab4f8]" />
-              <span>Mietspiegel München</span>
-            </div>
-            <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">Ø Kaltmiete</span>
-          </div>
-
-          <div className="grid grid-cols-5 gap-1 text-[9px] font-semibold text-center">
-            {RENTAL_LEGEND_TIERS.map((tier) => (
-              <div key={tier.label} className="flex flex-col items-center gap-0.5">
-                <div
-                  className="w-full h-2 rounded-full shadow-2xs"
-                  style={{ backgroundColor: tier.color }}
-                />
-                <span className="text-slate-600 dark:text-[#9aa0a6] leading-tight truncate w-full" title={tier.label}>
-                  {tier.label}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </>
   );
 });

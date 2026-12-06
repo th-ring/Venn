@@ -218,9 +218,9 @@ export const WalkthroughCard: React.FC<WalkthroughCardProps> = ({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      <div className="bg-white/95 dark:bg-[#1e1f20]/95 border border-slate-200/90 dark:border-[#3c4043] rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col p-4 sm:p-5 backdrop-blur-md max-h-[85vh]">
+      <div className="bg-white/95 dark:bg-[#1e1f20]/95 border border-slate-200/90 dark:border-[#3c4043] rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col p-4 sm:p-5 backdrop-blur-md max-h-[85dvh] sm:max-h-[85vh]">
         {/* Header: Badge, Step indicator, Close button */}
-        <div className="flex items-center justify-between gap-3 mb-2 sm:mb-2.5">
+        <div className="flex items-center justify-between gap-3 mb-2 sm:mb-2.5 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {step.badge && (
               <span className="px-2 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-blue-50 dark:bg-[#004a77]/50 text-blue-700 dark:text-[#8ab4f8] border border-blue-200/80 dark:border-[#004a77] uppercase tracking-wider shrink-0">
@@ -244,6 +244,8 @@ export const WalkthroughCard: React.FC<WalkthroughCardProps> = ({
           </button>
         </div>
 
+        {/* Scrollable Body for short mobile screens */}
+        <div className="overflow-y-auto flex-1 min-h-0 touch-scroll-y overscroll-contain pr-0.5">
         {/* Title with Icon */}
         <div className="flex items-start gap-2.5 mb-2 sm:mb-2.5">
           <div className="p-1 sm:p-1.5 rounded-xl bg-slate-100 dark:bg-[#282a2c] shrink-0 mt-0.5">
@@ -426,9 +428,10 @@ export const WalkthroughCard: React.FC<WalkthroughCardProps> = ({
             <div className="leading-snug">{step.tip}</div>
           </div>
         )}
+        </div>
 
         {/* Footer: Progress Dots & Actions */}
-        <div className="flex items-center justify-between gap-2 sm:gap-3 pt-2 sm:pt-2.5 border-t border-slate-100 dark:border-[#3c4043] mt-auto">
+        <div className="flex items-center justify-between gap-2 sm:gap-3 pt-2 sm:pt-2.5 border-t border-slate-100 dark:border-[#3c4043] mt-auto shrink-0">
           {/* Progress Indicator Dots */}
           <div className="flex items-center gap-1 sm:gap-1.5 py-1">
             {Array.from({ length: totalSteps }).map((_, idx) => (
@@ -436,6 +439,7 @@ export const WalkthroughCard: React.FC<WalkthroughCardProps> = ({
                 key={idx}
                 type="button"
                 onClick={() => onJumpToStep(idx)}
+                aria-current={idx === currentIndex ? 'step' : undefined}
                 className={`transition-all rounded-full cursor-pointer p-0.5 ${
                   idx === currentIndex
                     ? 'w-5 sm:w-6 h-2 bg-blue-600 dark:bg-[#8ab4f8]'

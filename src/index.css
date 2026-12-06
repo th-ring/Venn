@@ -125,9 +125,17 @@ html.dark :focus-visible {
 
 /* Leaflet & Custom Marker Styles */
 .custom-dest-pin,
-.inspect-pin {
+.inspect-pin,
+.custom-person-pin,
+.custom-inspection-pin {
   background: transparent !important;
   border: none !important;
+}
+
+.custom-person-pin > div:hover,
+.custom-inspection-pin > div:hover,
+.apartment-price-marker > div:hover {
+  scale: 1.06;
 }
 
 .leaflet-container {
@@ -223,11 +231,33 @@ html.dark :focus-visible {
   border: 1px solid #3c4043 !important;
 }
 
-.dark .leaflet-popup-close-button {
+.leaflet-container a.leaflet-popup-close-button {
+  top: 6px !important;
+  right: 6px !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  color: #64748b !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.leaflet-container a.leaflet-popup-close-button:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+  color: #0f172a !important;
+}
+
+.dark .leaflet-container a.leaflet-popup-close-button {
   color: #9aa0a6 !important;
 }
 
-.dark .leaflet-popup-close-button:hover {
+.dark .leaflet-container a.leaflet-popup-close-button:hover {
+  background-color: rgba(255, 255, 255, 0.1) !important;
   color: #e3e3e3 !important;
 }
 
@@ -262,12 +292,87 @@ html.dark :focus-visible {
 }
 
 /* Custom scrollbars */
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
-.no-scrollbar {
+.no-scrollbar,
+.scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Range Input Thumb Ergonomics (preserves inline track gradients) */
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2px solid #0284c7;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.15s ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3), 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3), 0 0 0 4px rgba(37, 99, 235, 0.25);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2px solid #0284c7;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.15s ease;
+}
+
+input[type="range"]:hover::-moz-range-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3), 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+input[type="range"]:focus-visible::-moz-range-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3), 0 0 0 4px rgba(37, 99, 235, 0.25);
+}
+
+.dark input[type="range"]::-webkit-slider-thumb {
+  background-color: #ffffff;
+  border-color: #38bdf8;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+}
+
+.dark input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 0 3px rgba(56, 189, 248, 0.24);
+}
+
+.dark input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 0 4px rgba(96, 165, 250, 0.32);
+}
+
+.dark input[type="range"]::-moz-range-thumb {
+  background-color: #ffffff;
+  border-color: #38bdf8;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+}
+
+.dark input[type="range"]:hover::-moz-range-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 0 3px rgba(56, 189, 248, 0.24);
+}
+
+.dark input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 0 4px rgba(96, 165, 250, 0.32);
 }
 
 /* Slim Custom Scrollbar */
@@ -304,5 +409,95 @@ html.dark :focus-visible {
   100% {
     transform: scale(1);
     opacity: 0.8;
+  }
+}
+
+/* GPU-Composited Entrance Animations */
+@keyframes venn-enter {
+  from {
+    opacity: var(--venn-enter-opacity, 1);
+    transform: translate3d(
+        var(--venn-enter-translate-x, 0),
+        var(--venn-enter-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--venn-enter-scale, 1),
+        var(--venn-enter-scale, 1),
+        1
+      );
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes venn-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-in {
+  --venn-enter-opacity: 1;
+  --venn-enter-scale: 1;
+  --venn-enter-translate-x: 0;
+  --venn-enter-translate-y: 0;
+  animation-name: venn-enter;
+  animation-duration: var(--tw-duration, 200ms);
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: backwards;
+  will-change: transform, opacity;
+}
+
+.animate-in.duration-150 {
+  animation-duration: 150ms;
+}
+
+.animate-in.duration-200 {
+  animation-duration: 200ms;
+}
+
+.fade-in {
+  --venn-enter-opacity: 0;
+}
+
+.zoom-in-95 {
+  --venn-enter-scale: 0.95;
+}
+
+.slide-in-from-bottom-2 {
+  --venn-enter-translate-y: 0.5rem;
+}
+
+.slide-in-from-bottom-3 {
+  --venn-enter-translate-y: 0.75rem;
+}
+
+.slide-in-from-bottom-4 {
+  --venn-enter-translate-y: 1rem;
+}
+
+.slide-in-from-top-3 {
+  --venn-enter-translate-y: -0.75rem;
+}
+
+.slide-in-from-right-4 {
+  --venn-enter-translate-x: 1rem;
+}
+
+/* Reduced Motion Support (WCAG 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

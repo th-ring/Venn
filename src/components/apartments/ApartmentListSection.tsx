@@ -385,7 +385,7 @@ export const ApartmentListSection: React.FC<ApartmentListSectionProps> = React.m
 
       {/* Apartment Cards List */}
       {rankedItems.length > 0 ? (
-        <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5 touch-scroll-y">
+        <div className="space-y-2.5">
           {rankedItems.map(({ listing, score }) => (
             <ApartmentCard
               key={listing.id}

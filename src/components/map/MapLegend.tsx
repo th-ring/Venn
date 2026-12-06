@@ -9,6 +9,7 @@ interface MapLegendProps {
   intersectionAreaKm2?: number;
   onlyResidential: boolean;
   isInspectionActive?: boolean;
+  embedded?: boolean;
 }
 
 /**
@@ -22,6 +23,7 @@ export const MapLegend: React.FC<MapLegendProps> = React.memo(({
   intersectionAreaKm2,
   onlyResidential,
   isInspectionActive = false,
+  embedded = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -29,12 +31,14 @@ export const MapLegend: React.FC<MapLegendProps> = React.memo(({
   const handleOpen = useCallback(() => setIsOpen(true), []);
   const handleClose = useCallback(() => setIsOpen(false), []);
 
-  return (
-    <div
-      className={`absolute bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.5rem))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 ${
+  const wrapperClass = embedded
+    ? 'pointer-events-auto'
+    : `absolute bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.5rem))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 ${
         isInspectionActive ? 'hidden sm:block' : 'block'
-      }`}
-    >
+      }`;
+
+  return (
+    <div className={wrapperClass}>
       {!isOpen ? (
         <button
           type="button"

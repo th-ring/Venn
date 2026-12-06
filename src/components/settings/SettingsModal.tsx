@@ -134,27 +134,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleOnlyIntersection,
   initialTab = 'appearance',
 }) => {
-  if (!isOpen) return null;
-
   const [modalTab, setModalTab] = useState<SettingsTabId>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const { themePreference, resolvedTheme, setThemePreference } = useTheme();
   const activeTabButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    setModalTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    // Keep active tab centered in horizontal view on mobile
-    if (activeTabButtonRef.current) {
-      activeTabButtonRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-        inline: 'center',
-      });
-    }
-  }, [modalTab]);
 
   // Keys & Engine State
   const [googleKeyInput, setGoogleKeyInput] = useState(() => getGoogleMapsApiKey());
@@ -174,6 +157,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [mvvMeta, setMvvMeta] = useState(() => getMvvDatasetMetadata());
   const [isSyncingMvv, setIsSyncingMvv] = useState(false);
   const [mvvSyncMessage, setMvvSyncMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setModalTab(initialTab);
+      setSearchQuery('');
+      setGoogleKeyInput(getGoogleMapsApiKey());
+      setOrsKeyInput(getOrsApiKey());
+      setActiveProvider(getSelectedProvider());
+      setModalPlatform(getBasemapPlatform());
+      setModalVariant(getMapVariant());
+      setModalRailwayOverlay(getRailwayOverlayEnabled());
+      setMvvMeta(getMvvDatasetMetadata());
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    // Keep active tab centered in horizontal view on mobile
+    if (isOpen && activeTabButtonRef.current) {
+      activeTabButtonRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+        inline: 'center',
+      });
+    }
+  }, [isOpen, modalTab]);
 
   // Platform selection handler
   const handleSelectPlatform = (platform: BasemapPlatform) => {
@@ -304,15 +312,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose();
   };
 
+  // Keep refs fresh so the Escape listener never reads stale key inputs or searchQuery
+  const handleSaveAndCloseRef = useRef(handleSaveAndClose);
+  handleSaveAndCloseRef.current = handleSaveAndClose;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        handleSaveAndClose();
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (searchQueryRef.current.length > 0 && activeEl?.closest('[data-settings-search]')) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSearchQuery('');
+          return;
+        }
+        handleSaveAndCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const options = schedule.options ?? {
     liveTraffic: false,
@@ -420,7 +444,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Desktop Search Bar */}
-          <div className="hidden sm:block flex-1 max-w-md mx-2">
+          <div data-settings-search className="hidden sm:block flex-1 max-w-md mx-2">
             <SettingsSearch
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -441,7 +465,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Mobile Search Bar Sub-row */}
-        <div className="sm:hidden px-3.5 py-2 border-b border-slate-200/80 dark:border-[#3c4043] bg-white dark:bg-[#1e1f20] shrink-0">
+        <div data-settings-search className="sm:hidden px-3.5 py-2 border-b border-slate-200/80 dark:border-[#3c4043] bg-white dark:bg-[#1e1f20] shrink-0">
           <SettingsSearch
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -495,7 +519,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* Sidebar Footer Brand Tag */}
             <div className="hidden md:flex items-center justify-between px-3 py-2 text-[11px] text-slate-400 dark:text-[#747775] border-t border-slate-200/60 dark:border-[#202124]">
-              <span>Venn v1.0</span>
+              <span>Venn v1.14</span>
               <span>Build 2026</span>
             </div>
           </nav>

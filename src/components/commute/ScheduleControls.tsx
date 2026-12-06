@@ -112,7 +112,7 @@ export const ScheduleControls: React.FC<ScheduleControlsProps> = React.memo<Sche
 
   return (
     <div
-      id="commute-schedule-controls"
+      id="schedule-controls-card"
       className="bg-white dark:bg-[#1a1b1e] rounded-2xl border border-slate-200/90 dark:border-[#2f3336] shadow-2xs overflow-hidden transition-all text-xs"
     >
       {/* Header bar */}
@@ -187,6 +187,8 @@ export const ScheduleControls: React.FC<ScheduleControlsProps> = React.memo<Sche
             onClick={() => setIsCollapsed((prev) => !prev)}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg transition-colors cursor-pointer"
             title={isCollapsed ? 'Aufklappen' : 'Einklappen'}
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Taktprofil aufklappen' : 'Taktprofil einklappen'}
           >
             {isCollapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
           </button>

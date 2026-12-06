@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   InspectionPoint,
   TransportMode,
@@ -21,7 +21,6 @@ import {
   Footprints,
   Clock,
   ChevronDown,
-  ChevronUp,
   Navigation,
   CornerDownRight,
   ShieldAlert,
@@ -112,76 +111,117 @@ const EstimateRow = React.memo<EstimateRowProps>(({
 }) => {
   const Icon = MODE_ICONS[est.mode] || Train;
   const bufferMinutes = est.limitMinutes - (est.centerMinutes ?? est.travelTimeMinutes);
+  const effectiveMinutes = personRoute
+    ? personRoute.durationMinutes
+    : isIntersectionInspection && est.centerMinutes !== undefined
+    ? est.centerMinutes
+    : est.travelTimeMinutes;
+  const isWithinBudget = personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit;
+  const budgetRatioPercent =
+    est.limitMinutes > 0
+      ? Math.min(100, Math.max(0, Math.round((effectiveMinutes / est.limitMinutes) * 100)))
+      : 100;
 
   return (
     <div className="rounded-xl border border-slate-200/90 dark:border-[#3c4043] bg-white dark:bg-[#1e1f20] overflow-hidden">
       <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isExpanded}
         onClick={() => onToggleExpand(est.personId)}
-        className="p-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-[#282a2c]/60 transition-colors cursor-pointer select-none"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggleExpand(est.personId);
+          }
+        }}
+        className="p-2.5 hover:bg-slate-50/80 dark:hover:bg-[#282a2c]/60 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset"
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="w-3 h-3 rounded-full shrink-0 shadow-sm"
-            style={{ backgroundColor: est.personColor }}
-          />
-          <div className="min-w-0">
-            <h5 className="text-xs font-bold text-slate-900 dark:text-[#e3e3e3] truncate">
-              {est.personName}
-            </h5>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#9aa0a6] mt-0.5">
-              <Icon className="w-3 h-3 text-slate-500 dark:text-[#9aa0a6]" />
-              <span>{MODE_NAMES[est.mode]}</span>
-              <span>•</span>
-              <span>
-                {personRoute
-                  ? `${personRoute.distanceKm} km`
-                  : isIntersectionInspection && est.centerDistanceKm !== undefined
-                  ? `Ø ${est.centerDistanceKm} km`
-                  : `${est.distanceKm} km`}
-              </span>
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-3 h-3 rounded-full shrink-0 shadow-sm"
+              style={{ backgroundColor: est.personColor }}
+            />
+            <div className="min-w-0">
+              <h5 className="text-xs font-bold text-slate-900 dark:text-[#e3e3e3] truncate">
+                {est.personName}
+              </h5>
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#9aa0a6] mt-0.5">
+                <Icon className="w-3 h-3 text-slate-500 dark:text-[#9aa0a6]" />
+                <span>{MODE_NAMES[est.mode]}</span>
+                <span>•</span>
+                <span>
+                  {personRoute
+                    ? `${personRoute.distanceKm} km`
+                    : isIntersectionInspection && est.centerDistanceKm !== undefined
+                    ? `Ø ${est.centerDistanceKm} km`
+                    : `${est.distanceKm} km`}
+                </span>
+              </div>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right">
+              <div className="flex items-baseline justify-end gap-1">
+                <span
+                  className={`text-sm font-bold ${
+                    isWithinBudget
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {personRoute
+                    ? `${personRoute.durationMinutes}`
+                    : isIntersectionInspection && est.centerMinutes !== undefined
+                    ? `${est.centerMinutes}${est.spanPlusMinus ? ` ± ${est.spanPlusMinus}` : ''}`
+                    : est.travelTimeMinutes}{' '}
+                  Min
+                </span>
+                <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">
+                  / max. {est.limitMinutes}m
+                </span>
+              </div>
+              <div
+                className={`text-[10px] font-medium ${
+                  isWithinBudget
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {personRoute ? (
+                  personRoute.durationMinutes <= est.limitMinutes
+                    ? `${est.limitMinutes - personRoute.durationMinutes} Min Puffer`
+                    : `+${personRoute.durationMinutes - est.limitMinutes} Min über Limit`
+                ) : isIntersectionInspection && est.minMinutes !== undefined && est.maxMinutes !== undefined ? (
+                  `Spanne: ${est.minMinutes} – ${est.maxMinutes} Min`
+                ) : bufferMinutes >= 0 ? (
+                  `${bufferMinutes} Min Puffer`
+                ) : (
+                  `+${Math.abs(bufferMinutes)} Min über Limit`
+                )}
+              </div>
+            </div>
+
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 dark:text-[#9aa0a6] transition-transform duration-200 shrink-0 ${
+                isExpanded ? 'rotate-180 text-blue-600 dark:text-[#8ab4f8]' : ''
+              }`}
+            />
           </div>
         </div>
 
-        <div className="text-right shrink-0">
-          <div className="flex items-baseline justify-end gap-1">
-            <span
-              className={`text-sm font-bold ${
-                (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
-                  ? 'text-slate-900 dark:text-white'
-                  : 'text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              {personRoute
-                ? `${personRoute.durationMinutes}`
-                : isIntersectionInspection && est.centerMinutes !== undefined
-                ? `${est.centerMinutes}${est.spanPlusMinus ? ` ± ${est.spanPlusMinus}` : ''}`
-                : est.travelTimeMinutes}{' '}
-              Min
-            </span>
-            <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">
-              / max. {est.limitMinutes}m
-            </span>
-          </div>
+        {/* Slim proportional time-budget progress bar */}
+        <div className="mt-2 h-1 w-full rounded-full bg-slate-100 dark:bg-[#282a2c] overflow-hidden">
           <div
-            className={`text-[10px] font-medium ${
-              (personRoute ? personRoute.durationMinutes <= est.limitMinutes : est.isWithinLimit)
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600 dark:text-rose-400'
+            className={`h-full rounded-full transition-all duration-300 ${
+              isWithinBudget
+                ? 'bg-emerald-500 dark:bg-emerald-400'
+                : 'bg-rose-500 dark:bg-rose-400'
             }`}
-          >
-            {personRoute ? (
-              personRoute.durationMinutes <= est.limitMinutes
-                ? `${est.limitMinutes - personRoute.durationMinutes} Min Puffer`
-                : `+${personRoute.durationMinutes - est.limitMinutes} Min über Limit`
-            ) : isIntersectionInspection && est.minMinutes !== undefined && est.maxMinutes !== undefined ? (
-              `Spanne: ${est.minMinutes} – ${est.maxMinutes} Min`
-            ) : bufferMinutes >= 0 ? (
-              `${bufferMinutes} Min Puffer`
-            ) : (
-              `+${Math.abs(bufferMinutes)} Min über Limit`
-            )}
-          </div>
+            style={{ width: `${budgetRatioPercent}%` }}
+          />
         </div>
       </div>
 
@@ -210,7 +250,7 @@ const EstimateRow = React.memo<EstimateRowProps>(({
               </div>
 
               {personRoute.steps && personRoute.steps.length > 0 && (
-                <div className="space-y-1.5 pl-1 max-h-36 overflow-y-auto pt-1 border-t border-blue-100 dark:border-blue-900/40 text-[11px]">
+                <div className="space-y-1.5 pl-1 pt-1 border-t border-blue-100 dark:border-blue-900/40 text-[11px]">
                   {personRoute.steps.map((st, sIdx) => (
                     <div key={sIdx} className="flex items-start gap-1.5 text-slate-700 dark:text-[#c4c7c5]">
                       <CornerDownRight className="w-3 h-3 text-blue-500 shrink-0 mt-0.5" />
@@ -323,6 +363,9 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
   const [expandedPersonIds, setExpandedPersonIds] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'apartments' | 'commute'>('commute');
   const [imageError, setImageError] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const touchStartYRef = useRef<number | null>(null);
 
   // If entering an intersection inspection, default to apartments tab initially
   useEffect(() => {
@@ -336,6 +379,31 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
   useEffect(() => {
     setImageError(false);
   }, [inspection?.selectedApartment?.thumbnailUrl]);
+
+  useEffect(() => {
+    if (!inspection) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"]')) return;
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [inspection]);
+
+  const handleHeaderTouchStart = (e: React.TouchEvent) => {
+    touchStartYRef.current = e.touches[0].clientY;
+  };
+
+  const handleHeaderTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartYRef.current === null) return;
+    const deltaY = e.changedTouches[0].clientY - touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (deltaY > 65) {
+      onCloseRef.current();
+    }
+  };
 
   const toggleExpand = useCallback((personId: string) => {
     setExpandedPersonIds((prev) => ({
@@ -393,17 +461,30 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
       id="inspection-detail-panel"
       className="bg-white dark:bg-[#1e1f20] rounded-t-3xl sm:rounded-2xl border border-slate-200/90 dark:border-[#3c4043] shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-200 max-w-lg w-full flex flex-col max-h-[78dvh] sm:max-h-[85vh]"
     >
-      {/* Mobile Top Grabber Pill */}
-      <div className="w-10 h-1 bg-slate-300 dark:bg-[#5f6368] rounded-full mx-auto my-1.5 sm:hidden shrink-0" />
-
-      {/* Header (Fixed at top) */}
+      {/* Interactive Mobile Top Grabber & Header (swipe down > 65px or tap grabber to close) */}
       <div
-        className={`px-4 py-3 border-b flex items-start justify-between gap-3 shrink-0 ${
-          isIdealLocation
-            ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-100 dark:border-emerald-800/60'
-            : 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200/70 dark:border-amber-800/60'
-        }`}
+        className="shrink-0"
+        onTouchStart={handleHeaderTouchStart}
+        onTouchEnd={handleHeaderTouchEnd}
       >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Inspektor schließen"
+          title="Schließen"
+          className="w-full py-2 flex items-center justify-center sm:hidden cursor-pointer touch-pan-y"
+        >
+          <span className="w-10 h-1 bg-slate-300 dark:bg-[#5f6368] rounded-full block" />
+        </button>
+
+        {/* Header (Fixed at top) */}
+        <div
+          className={`px-4 py-3 border-b flex items-start justify-between gap-3 ${
+            isIdealLocation
+              ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-100 dark:border-emerald-800/60'
+              : 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200/70 dark:border-amber-800/60'
+          }`}
+        >
         <div className="flex items-start gap-2.5 min-w-0">
           <div className="mt-0.5">
             {selectedApt ? (
@@ -485,11 +566,13 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
           id="btn-close-inspector"
           type="button"
           onClick={onClose}
+          aria-label="Inspektor schließen"
           className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 dark:text-[#9aa0a6] hover:text-slate-600 dark:hover:text-[#e3e3e3] hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
           title="Schließen"
         >
           <X className="w-4 h-4" />
         </button>
+      </div>
       </div>
 
       {/* Scrollable Content Body */}
@@ -620,7 +703,7 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
 
       {/* Tab Navigation (when inside intersection area) */}
       {inspection.isIntersectionInspection && (
-        <div className="flex items-center border-b border-slate-200 dark:border-[#3c4043] bg-slate-50/70 dark:bg-[#18191a] px-3 pt-2 gap-2">
+        <div className="sticky top-0 z-10 flex items-center border-b border-slate-200 dark:border-[#3c4043] bg-slate-50/95 dark:bg-[#18191a]/95 backdrop-blur-md px-3 pt-2 gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('apartments')}
@@ -703,7 +786,7 @@ export const InspectionPanel: React.FC<InspectionPanelProps> = React.memo<Inspec
           )}
 
           {/* Commute Estimates List */}
-          <div className="p-3 max-h-[420px] overflow-y-auto space-y-2.5 touch-scroll-y">
+          <div className="p-3 space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-[#9aa0a6] px-1 flex items-center justify-between">
               <span>Fahrzeiten der Profile</span>
               <span className="font-normal text-[10px]">

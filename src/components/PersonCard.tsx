@@ -109,6 +109,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState(profile.address || '');
   const [searchResults, setSearchResults] = useState<GeocodingResult[]>([]);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [isSearching, setIsSearching] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
@@ -116,6 +117,8 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const colorPickerContainerRef = useRef<HTMLDivElement>(null);
+  const colorPickerBtnRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Buffer slider movement with local state to prevent re-render spikes across the tree
   const [localTravelTime, setLocalTravelTime] = useState(profile.travelTimeMinutes);
@@ -176,6 +179,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
       const results = await searchAddress(searchQuery);
       if (!cancelled) {
         setSearchResults(results);
+        setHighlightedIndex(-1);
         setIsSearching(false);
       }
     }, 380);
@@ -185,6 +189,34 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
       clearTimeout(timer);
     };
   }, [searchQuery, isSearchOpen]);
+
+  // Reset highlighted search result when dropdown closes
+  useEffect(() => {
+    if (!isSearchOpen) {
+      setHighlightedIndex(-1);
+    }
+  }, [isSearchOpen]);
+
+  // Keep keyboard-highlighted search result scrolled into view
+  useEffect(() => {
+    if (highlightedIndex >= 0 && optionRefs.current[highlightedIndex]) {
+      optionRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [highlightedIndex]);
+
+  // Close color picker on Escape key
+  useEffect(() => {
+    if (!isColorPickerOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsColorPickerOpen(false);
+        colorPickerBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isColorPickerOpen]);
 
   // Close dropdowns on outside click (only listen when a popover is open)
   useEffect(() => {
@@ -215,8 +247,13 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
       lng: res.lng,
     });
     setSearchQuery(res.shortName || res.displayName);
+    setHighlightedIndex(-1);
     setIsSearchOpen(false);
   };
+
+  const listboxId = `address-listbox-${profile.id}`;
+  const isListboxVisible = isSearchOpen && searchResults.length > 0;
+  const sliderFillPercent = Math.max(0, Math.min(100, ((localTravelTime - 10) / 80) * 100));
 
   const lineSig = getProfileLineSignature(index);
 
@@ -251,7 +288,11 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
   return (
     <div
       id={`person-card-${profile.id}`}
-      className="bg-white dark:bg-[#1a1b1e] rounded-2xl border border-slate-200/90 dark:border-[#2f3336] shadow-xs p-3 sm:p-3.5 transition-all hover:shadow-sm relative space-y-2.5"
+      className={`bg-white dark:bg-[#1a1b1e] rounded-2xl border shadow-xs p-3 sm:p-3.5 transition-all hover:shadow-sm relative space-y-2.5 ${
+        !profile.visible
+          ? 'opacity-65 border-dashed border-slate-300 dark:border-[#3c4043]'
+          : 'border-slate-200/90 dark:border-[#2f3336]'
+      }`}
     >
       {/* 1. Header: Color badge, editable name, and streamlined icon actions */}
       <div className="flex items-center justify-between gap-2">
@@ -259,14 +300,21 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
           {/* Interactive Color Badge & Picker */}
           <div ref={colorPickerContainerRef} className="relative flex-shrink-0">
             <button
+              ref={colorPickerBtnRef}
               id={`btn-color-picker-${profile.id}`}
               type="button"
               onClick={() => setIsColorPickerOpen((prev) => !prev)}
-              className="w-4 h-4 rounded-full ring-2 ring-white dark:ring-[#1a1b1e] shadow-2xs hover:scale-110 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer transition-transform"
-              style={{ backgroundColor: profile.color }}
+              className="group w-7 h-7 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-[#25262a] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer transition-colors"
               title={`Farbe anpassen (${lineSig.label})`}
               aria-label={`Farbe für ${profile.name} anpassen`}
-            />
+              aria-expanded={isColorPickerOpen}
+              aria-haspopup="true"
+            >
+              <span
+                className="w-4 h-4 rounded-full ring-2 ring-white dark:ring-[#1a1b1e] shadow-2xs group-hover:scale-110 transition-transform"
+                style={{ backgroundColor: profile.color }}
+              />
+            </button>
 
             {/* Color Picker Popover */}
             {isColorPickerOpen && (
@@ -312,8 +360,14 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
             value={profile.name}
             onChange={(e) => onUpdate({ name: e.target.value })}
             placeholder={`Referenzort ${index + 1}`}
-            className="font-semibold text-slate-800 dark:text-white text-xs sm:text-sm bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-[#5f6368] focus:border-blue-500 focus:outline-none px-1 py-0.5 w-full truncate transition-colors"
+            className="font-semibold text-slate-800 dark:text-white text-xs sm:text-sm bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-[#5f6368] focus:border-blue-500 focus:outline-none px-1 py-0.5 min-w-0 flex-1 truncate transition-colors"
           />
+
+          {!profile.visible && (
+            <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#25262a] text-slate-500 dark:text-[#9aa0a6] border border-slate-200/80 dark:border-[#383b40]">
+              Ausgeblendet
+            </span>
+          )}
 
           {/* Collapsed state mini-summary */}
           {isCardCollapsed && (
@@ -338,7 +392,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
               type="button"
               onClick={() => setShowAdvanced((prev) => !prev)}
               title="ÖPNV-Präferenzen & Umstiege anpassen"
-              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer relative ${
+              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer relative ${
                 showAdvanced
                   ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-[#8ab4f8]'
                   : 'text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#25262a]'
@@ -346,7 +400,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               {currentPresetType !== 'all' && (
-                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-blue-500" />
+                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-blue-500" />
               )}
             </button>
           )}
@@ -357,7 +411,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
             type="button"
             onClick={() => onUpdate({ visible: !profile.visible })}
             title={profile.visible ? 'Layer auf Karte ausblenden' : 'Layer einblenden'}
-            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
               profile.visible
                 ? 'text-slate-500 hover:text-slate-900 dark:text-[#9aa0a6] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#25262a]'
                 : 'text-slate-300 dark:text-[#5f6368] hover:text-slate-500 hover:bg-slate-100 dark:hover:bg-[#25262a]'
@@ -373,7 +427,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
               type="button"
               onClick={onRemove}
               title="Referenzort entfernen"
-              className="w-7 h-7 rounded-lg text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-lg text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -384,7 +438,8 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
             type="button"
             onClick={() => setIsCardCollapsed((prev) => !prev)}
             title={isCardCollapsed ? 'Details aufklappen' : 'Karte einklappen'}
-            className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-[#e3e3e3] hover:bg-slate-100 dark:hover:bg-[#25262a] flex items-center justify-center transition-colors cursor-pointer"
+            aria-expanded={!isCardCollapsed}
+            className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-[#e3e3e3] hover:bg-slate-100 dark:hover:bg-[#25262a] flex items-center justify-center transition-colors cursor-pointer"
           >
             {isCardCollapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
           </button>
@@ -402,12 +457,53 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
               <input
                 id={`input-address-${profile.id}`}
                 type="text"
+                role="combobox"
+                aria-expanded={isListboxVisible}
+                aria-autocomplete="list"
+                aria-controls={listboxId}
+                aria-activedescendant={
+                  isListboxVisible && highlightedIndex >= 0 && searchResults[highlightedIndex]
+                    ? `address-option-${profile.id}-${highlightedIndex}`
+                    : undefined
+                }
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setHighlightedIndex(-1);
                   setIsSearchOpen(true);
                 }}
                 onFocus={() => setIsSearchOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    if (isSearchOpen) {
+                      e.preventDefault();
+                      setIsSearchOpen(false);
+                      setHighlightedIndex(-1);
+                    }
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (!isSearchOpen) {
+                      setIsSearchOpen(true);
+                    }
+                    if (searchResults.length > 0) {
+                      setHighlightedIndex((prev) =>
+                        prev < searchResults.length - 1 ? prev + 1 : 0
+                      );
+                    }
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (searchResults.length > 0) {
+                      setHighlightedIndex((prev) =>
+                        prev > 0 ? prev - 1 : searchResults.length - 1
+                      );
+                    }
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (isListboxVisible && highlightedIndex >= 0 && searchResults[highlightedIndex]) {
+                      handleSelectResult(searchResults[highlightedIndex]);
+                    }
+                  }
+                }}
                 placeholder="Zielort eingeben (z. B. Büro, Campus, Straße)..."
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 hover:bg-slate-100/70 focus:bg-white dark:bg-[#121315] dark:hover:bg-[#1a1b1e] dark:focus:bg-[#1a1b1e] text-slate-800 dark:text-[#e8eaed] rounded-xl border border-slate-200/80 dark:border-[#2f3336] focus:border-blue-500 dark:focus:border-[#8ab4f8] focus:outline-none transition-all placeholder:text-slate-400 dark:placeholder:text-[#9aa0a6]"
               />
@@ -435,18 +531,37 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
             {/* Search Results Dropdown */}
             {isSearchOpen && (
               searchResults.length > 0 ? (
-                <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#25262a] rounded-xl shadow-xl border border-slate-200 dark:border-[#383b40] z-50 overflow-hidden py-1 max-h-52 overflow-y-auto">
-                  {searchResults.map((res) => (
-                    <button
-                      key={res.placeId}
-                      type="button"
-                      onClick={() => handleSelectResult(res)}
-                      className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 dark:hover:bg-[#2f3336] transition-colors flex flex-col gap-0.5 border-b border-slate-100 dark:border-[#383b40] last:border-0 cursor-pointer"
-                    >
-                      <span className="font-semibold text-slate-800 dark:text-[#e8eaed]">{res.shortName}</span>
-                      <span className="text-[11px] text-slate-500 dark:text-[#9aa0a6] truncate">{res.displayName}</span>
-                    </button>
-                  ))}
+                <div
+                  id={listboxId}
+                  role="listbox"
+                  aria-label="Adressvorschläge"
+                  className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#25262a] rounded-xl shadow-xl border border-slate-200 dark:border-[#383b40] z-50 overflow-hidden py-1 max-h-52 overflow-y-auto"
+                >
+                  {searchResults.map((res, idx) => {
+                    const isHighlighted = idx === highlightedIndex;
+                    return (
+                      <button
+                        key={res.placeId}
+                        ref={(el) => {
+                          optionRefs.current[idx] = el;
+                        }}
+                        id={`address-option-${profile.id}-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isHighlighted}
+                        onMouseEnter={() => setHighlightedIndex(idx)}
+                        onClick={() => handleSelectResult(res)}
+                        className={`w-full text-left px-3 py-1.5 text-xs transition-colors flex flex-col gap-0.5 border-b border-slate-100 dark:border-[#383b40] last:border-0 cursor-pointer ${
+                          isHighlighted
+                            ? 'bg-blue-50 dark:bg-[#2f3336] text-blue-900 dark:text-white'
+                            : 'hover:bg-blue-50/70 dark:hover:bg-[#2f3336]/70'
+                        }`}
+                      >
+                        <span className="font-semibold text-slate-800 dark:text-[#e8eaed]">{res.shortName}</span>
+                        <span className="text-[11px] text-slate-500 dark:text-[#9aa0a6] truncate">{res.displayName}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : !isSearching && searchQuery.trim().length >= 3 ? (
                 <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#25262a] rounded-xl shadow-xl border border-slate-200 dark:border-[#383b40] z-50 p-2.5 text-xs text-slate-600 dark:text-[#9aa0a6]">
@@ -483,7 +598,7 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
                     onClick={() => onUpdate({ mode: mode.id })}
                     title={mode.label}
                     aria-label={mode.label}
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-white dark:bg-[#25262a] text-blue-600 dark:text-[#8ab4f8] shadow-xs font-bold'
                         : 'text-slate-500 hover:text-slate-900 dark:text-[#9aa0a6] dark:hover:text-white hover:bg-white/40'
@@ -509,7 +624,11 @@ export const PersonCard: React.FC<PersonCardProps> = React.memo<PersonCardProps>
                 onChange={(e) => handleTravelTimeChange(parseInt(e.target.value, 10))}
                 onPointerUp={handleTravelTimeRelease}
                 onKeyUp={handleTravelTimeRelease}
-                className="w-full accent-blue-600 dark:accent-[#8ab4f8] cursor-pointer h-1.5 bg-slate-200 dark:bg-[#2f3336] rounded-lg appearance-none focus-visible:ring-1 focus-visible:ring-blue-500"
+                style={{
+                  background: `linear-gradient(to right, ${profile.color} ${sliderFillPercent}%, rgba(148, 163, 184, 0.28) ${sliderFillPercent}%)`,
+                  accentColor: profile.color,
+                }}
+                className="w-full cursor-pointer h-1.5 rounded-lg appearance-none focus-visible:ring-1 focus-visible:ring-blue-500"
               />
 
               {/* Direct Minutes Dropdown Selection */}

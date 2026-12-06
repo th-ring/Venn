@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw, X, Check } from 'lucide-react';
 
 interface UndoToastProps {
@@ -18,13 +18,35 @@ export const UndoToast: React.FC<UndoToastProps> = ({
   onClose,
   durationMs = 8000,
 }) => {
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
+  const remainingMsRef = useRef<number>(durationMs);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const isPaused = isHovered || isFocused;
+
   useEffect(() => {
-    if (!message) return;
+    remainingMsRef.current = durationMs;
+    setIsHovered(false);
+    setIsFocused(false);
+  }, [message, durationMs]);
+
+  useEffect(() => {
+    if (!message || isPaused) return;
+
+    const startedAt = Date.now();
     const timer = setTimeout(() => {
-      onClose();
-    }, durationMs);
-    return () => clearTimeout(timer);
-  }, [message, durationMs, onClose]);
+      remainingMsRef.current = 0;
+      onCloseRef.current();
+    }, Math.max(0, remainingMsRef.current));
+
+    return () => {
+      clearTimeout(timer);
+      const elapsed = Date.now() - startedAt;
+      remainingMsRef.current = Math.max(0, remainingMsRef.current - elapsed);
+    };
+  }, [message, durationMs, isPaused]);
 
   if (!message) return null;
 
@@ -32,7 +54,15 @@ export const UndoToast: React.FC<UndoToastProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 dark:bg-[#282a2c]/95 text-white backdrop-blur-md px-4 py-2 rounded-full shadow-2xl border border-slate-700 dark:border-[#3c4043] flex items-center gap-3 text-xs animate-in fade-in slide-in-from-bottom-4 duration-200 max-w-md w-[90%] sm:w-auto"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setIsFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFocused(false);
+        }
+      }}
+      className="fixed bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] left-1/2 -translate-x-1/2 z-50 overflow-hidden bg-slate-900/95 dark:bg-[#282a2c]/95 text-white backdrop-blur-md px-4 pt-2 pb-2.5 rounded-full shadow-2xl border border-slate-700 dark:border-[#3c4043] flex items-center gap-3 text-xs animate-in fade-in slide-in-from-bottom-4 duration-200 max-w-md w-[90%] sm:w-auto"
     >
       <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
         <Check className="w-3.5 h-3.5" />
@@ -60,6 +90,20 @@ export const UndoToast: React.FC<UndoToastProps> = ({
       >
         <X className="w-3.5 h-3.5" />
       </button>
+
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 inset-x-4 h-[2px] rounded-full bg-white/15 overflow-hidden"
+      >
+        <div
+          key={`${message}-${durationMs}`}
+          className="h-full w-full origin-left bg-sky-400/80 rounded-full"
+          style={{
+            animation: `venn-countdown ${durationMs}ms linear forwards`,
+            animationPlayState: isPaused ? 'paused' : 'running',
+          }}
+        />
+      </div>
     </div>
   );
 };

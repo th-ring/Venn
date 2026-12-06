@@ -54,7 +54,7 @@ export const FallbackWarningBanner: React.FC<FallbackWarningBannerProps> = ({
     <aside
       id="fallback-warning-banner"
       aria-label={hasKeyRequirement ? 'API-Key für Isochronen erforderlich' : 'Routing-Dienst Warnung'}
-      className="absolute top-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-xl bg-white dark:bg-[#282a2c] border border-amber-200/80 dark:border-amber-700/50 text-slate-800 dark:text-[#e3e3e3] rounded-2xl shadow-xl p-3.5 sm:p-4 animate-in slide-in-from-top-3 duration-200 pointer-events-auto"
+      className="w-full bg-white dark:bg-[#282a2c] border border-amber-200/80 dark:border-amber-700/50 text-slate-800 dark:text-[#e3e3e3] rounded-2xl shadow-xl p-3.5 sm:p-4 animate-in slide-in-from-top-3 duration-200 pointer-events-auto"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">

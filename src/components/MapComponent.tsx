@@ -21,7 +21,7 @@ import {
 } from '../types';
 
 import { filterApartmentsInPolygon } from '../services/apartmentService';
-import { Loader2, AlertCircle, Key } from 'lucide-react';
+import { Loader2, AlertCircle, Key, Euro } from 'lucide-react';
 import { getPriorityTargets } from '../services/priorityHeatmapEngine';
 import {
   getProfileLineSignature,
@@ -37,6 +37,7 @@ import {
   loadRentalGeoJson,
   getRentalChoroplethColor,
   getRentalRelativeTier,
+  RENTAL_LEGEND_TIERS,
 } from '../services/rentalService';
 import {
   getGoogleMapsApiKey,
@@ -102,6 +103,7 @@ interface MapComponentProps {
   onUpdateApartmentFilter?: (settings: Partial<ApartmentFilterSettings>) => void;
   isInspectionActive?: boolean;
   activeRoutes?: CalculatedRoute[];
+  onBasemapErrorChange?: (error: string | null) => void;
 }
 
 const NOOP_REORDER = (_fromIndex: number, _toIndex: number) => {};
@@ -152,6 +154,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
   onUpdateApartmentFilter: propOnUpdateApartmentFilter,
   isInspectionActive = false,
   activeRoutes = EMPTY_ROUTES,
+  onBasemapErrorChange,
 }) => {
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -1625,6 +1628,14 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
   const hasIntersection = !!result?.intersection && (result?.intersectionAreaKm2 || 0) > 0;
   const intersectionFeature = result?.intersection || result?.rawIntersection || null;
+  const isOnlyIntersectionActive =
+    showOnlyIntersection !== undefined
+      ? showOnlyIntersection
+      : !showIndividualIsochrones && showIntersectionLayer;
+
+  useEffect(() => {
+    onBasemapErrorChange?.(basemapError);
+  }, [basemapError, onBasemapErrorChange]);
 
   return (
     <div className="relative w-full h-full select-none">
@@ -1639,9 +1650,9 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         </div>
       )}
 
-      {/* Floating Basemap Warning / Error Banner if Key is Missing */}
-      {basemapError && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-amber-950/90 text-white px-4 py-2 rounded-2xl shadow-xl border border-amber-600/50 backdrop-blur-md text-xs max-w-md w-full animate-in fade-in duration-200">
+      {/* Standalone Basemap Warning / Error Banner fallback when not coordinated by App */}
+      {!onBasemapErrorChange && basemapError && (
+        <div className="absolute top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-amber-950/90 text-white px-4 py-2 rounded-2xl shadow-xl border border-amber-600/50 backdrop-blur-md text-xs max-w-md w-[94%] animate-in fade-in duration-200">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
           <div className="flex-1 leading-snug">{basemapError}</div>
           {onOpenApiKeySettings && (
@@ -1657,14 +1668,64 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         </div>
       )}
 
-      {/* Accessible Map Legend for Laien & Users (ISO 9241-110 & WCAG 1.4.1) */}
-      <MapLegend
-        profiles={profiles}
-        hasIntersection={hasIntersection}
-        intersectionAreaKm2={result?.intersectionAreaKm2}
-        onlyResidential={onlyResidential}
-        isInspectionActive={isInspectionActive}
-      />
+      {/* Unified Bottom-Left Overlay Stack (prevents collisions when MapLegend expands) */}
+      <div
+        className={`absolute bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.5rem))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex-col items-start gap-2 pointer-events-none ${
+          isInspectionActive ? 'hidden sm:flex' : 'flex'
+        }`}
+      >
+        {/* Active Mietspiegel Legend Floating Card */}
+        {rentalSettings?.enabled && !isRentalHidden && (
+          <div className="pointer-events-auto bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md px-3 py-2 rounded-2xl shadow-lg border border-slate-200/90 dark:border-[#3c4043] flex flex-col gap-1.5 text-xs text-slate-800 dark:text-[#e3e3e3] animate-in fade-in slide-in-from-bottom-2 duration-150 max-w-[calc(100vw-1.5rem)] sm:max-w-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-[#3c4043] pb-1">
+              <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-[#e3e3e3] text-[11px]">
+                <Euro className="w-3.5 h-3.5 text-blue-600 dark:text-[#8ab4f8]" />
+                <span>Mietspiegel München</span>
+              </div>
+              <span className="text-[10px] text-slate-400 dark:text-[#9aa0a6]">Ø Kaltmiete</span>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1 text-[9px] font-semibold text-center">
+              {RENTAL_LEGEND_TIERS.map((tier) => (
+                <div key={tier.label} className="flex flex-col items-center gap-0.5">
+                  <div
+                    className="w-full h-2 rounded-full shadow-2xs"
+                    style={{ backgroundColor: tier.color }}
+                  />
+                  <span className="text-slate-600 dark:text-[#9aa0a6] leading-tight truncate w-full" title={tier.label}>
+                    {tier.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Active "Nur überlagerter Treffbereich" Floating Pill */}
+        {isOnlyIntersectionActive && hasIntersection && onToggleOnlyIntersection && (
+          <div className="pointer-events-auto bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full shadow-md border border-emerald-300 dark:border-emerald-700 flex items-center gap-2 text-xs text-emerald-950 dark:text-emerald-300 animate-in fade-in duration-150">
+            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-300 dark:ring-emerald-700 shrink-0" />
+            <span className="font-semibold truncate">Nur Treffbereich (Grün)</span>
+            <button
+              type="button"
+              onClick={onToggleOnlyIntersection}
+              className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-950 dark:hover:text-emerald-200 underline cursor-pointer ml-1 shrink-0"
+            >
+              Alle einblenden
+            </button>
+          </div>
+        )}
+
+        {/* Accessible Map Legend for Laien & Users (ISO 9241-110 & WCAG 1.4.1) */}
+        <MapLegend
+          embedded
+          profiles={profiles}
+          hasIntersection={hasIntersection}
+          intersectionAreaKm2={result?.intersectionAreaKm2}
+          onlyResidential={onlyResidential}
+          isInspectionActive={isInspectionActive}
+        />
+      </div>
 
       {/* Modular Map Controls Top-Right & Layer Manager Drawer */}
       <MapLayerControls

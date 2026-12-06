@@ -126,7 +126,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between mb-4">
+        <div className="flex items-start justify-between mb-4 shrink-0">
           <div>
             <h3 id="share-dialog-title" className="text-lg font-medium text-slate-900 dark:text-[#e3e3e3]">Wohnortsuche teilen & verwalten</h3>
             <p className="text-xs text-slate-500 dark:text-[#9aa0a6] mt-0.5">Profile, Adressen, Filter & Ebenen als Link oder Code</p>
@@ -142,7 +142,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex rounded-xl bg-slate-100 dark:bg-[#131314] p-1 mb-4 gap-1">
+        <div className="flex rounded-xl bg-slate-100 dark:bg-[#131314] p-1 mb-4 gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('export')}
@@ -171,7 +171,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         {/* Tab 1: Export / Share Link */}
         {activeTab === 'export' && (
-          <div className="space-y-4 overflow-y-auto pr-0.5">
+          <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-0.5 touch-scroll-y">
             <p className="text-xs text-slate-600 dark:text-[#c4c7c5] leading-relaxed">
               Mit diesem Link werden alle Personen, Adressen, Pendelzeiten, Ebenen-Filter und Karteneinstellungen
               1:1 geteilt und können direkt in jedem Browser aufgerufen werden:
@@ -276,7 +276,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         {/* Tab 2: Import */}
         {activeTab === 'import' && (
-          <div className="space-y-3 overflow-y-auto pr-0.5">
+          <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-0.5 touch-scroll-y">
             <p className="text-xs text-slate-600 dark:text-[#c4c7c5] leading-relaxed">
               Füge hier eine geteilte Such-URL (z. B. mit <code className="bg-slate-100 dark:bg-[#282a2c] text-slate-800 dark:text-[#e3e3e3] px-1 py-0.5 rounded text-[11px]">#zone=...</code>)
               oder einen JSON-Konfigurationscode ein, um die Suche auf diesem Rechner 1:1 wiederherzustellen:
@@ -320,7 +320,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         )}
 
         {/* Footer */}
-        <div className="flex items-center justify-between text-xs text-slate-400 dark:text-[#9aa0a6] pt-3 mt-4 border-t border-slate-100 dark:border-[#3c4043]">
+        <div className="flex items-center justify-between text-xs text-slate-400 dark:text-[#9aa0a6] pt-3 mt-4 border-t border-slate-100 dark:border-[#3c4043] shrink-0">
           <span className="flex items-center gap-1.5 text-[11px]">
             <Globe className="w-3.5 h-3.5 text-slate-400 dark:text-[#9aa0a6]" />
             Client-Side & datenschutzkonform

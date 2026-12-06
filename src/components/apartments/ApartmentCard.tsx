@@ -78,13 +78,25 @@ export const ApartmentCard: React.FC<ApartmentCardProps> = React.memo<ApartmentC
     }
   }, [onSelect, listing]);
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('a, button')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleCardClick();
+    }
+  };
+
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={isSelected}
       onClick={handleCardClick}
-      className={`group relative rounded-2xl border transition-all duration-200 overflow-hidden cursor-pointer ${
+      onKeyDown={handleCardKeyDown}
+      className={`group relative rounded-2xl border transition-all duration-200 overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:focus-visible:ring-[#8ab4f8] ${
         isSelected
-          ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-500 dark:border-[#8ab4f8] shadow-md ring-2 ring-blue-500/20'
-          : 'bg-white dark:bg-[#1e1f20] hover:bg-slate-50/90 dark:hover:bg-[#282a2c] border-slate-200/90 dark:border-[#3c4043] shadow-sm hover:shadow'
+          ? 'bg-blue-50/90 dark:bg-blue-950/45 border-blue-500 dark:border-[#8ab4f8] shadow-md ring-2 ring-blue-500/20 dark:ring-[#8ab4f8]/25'
+          : 'bg-white dark:bg-[#1e1f20] hover:bg-slate-50/90 dark:hover:bg-[#282a2c] border-slate-200/90 dark:border-[#3c4043] hover:border-slate-300 dark:hover:border-[#5f6368] shadow-sm hover:shadow-md'
       }`}
     >
       <div className={`flex ${compact ? 'flex-row' : 'flex-col sm:flex-row'} gap-3 p-3`}>

@@ -27,6 +27,7 @@ import {
   Loader2,
   RefreshCw,
   Home,
+  Building2,
   Flame,
   Focus,
   PanelLeftClose,
@@ -340,7 +341,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
                 className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full text-slate-500 dark:text-[#9aa0a6] hover:text-slate-900 dark:hover:text-[#e8eaed] hover:bg-slate-100 dark:hover:bg-[#282a2c] transition-colors cursor-pointer relative"
                 title={`Aktive Wohnungssuche & Scraper (${apartmentsCount} Angebote)`}
               >
-                <Home className="w-4 h-4" />
+                <Building2 className="w-4 h-4" />
                 {apartmentsCount > 0 && (
                   <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#1e1f20]" />
                 )}
@@ -371,6 +372,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
                 <Settings className="w-4 h-4" />
               </button>
             )}
+
+            <div
+              className={`w-px h-5 bg-slate-200 dark:bg-[#3c4043] mx-1 ${
+                onToggleDesktopCollapse ? '' : 'md:hidden'
+              }`}
+              aria-hidden="true"
+            />
 
             {/* Desktop collapse button */}
             {onToggleDesktopCollapse && (
@@ -428,6 +436,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
                   <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   <span>0 km²</span>
                 </div>
+              )}
+
+              {isCalculating && (
+                <span
+                  className="inline-flex items-center gap-1 text-blue-600 dark:text-[#8ab4f8] bg-blue-500/10 px-2 py-1 rounded-full text-[11px] font-medium shrink-0"
+                  title="Berechnung läuft..."
+                  role="status"
+                >
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  <span className="sr-only">Berechnung läuft</span>
+                </span>
               )}
 
               {/* Heatmap Micro-Pill (if active) */}
@@ -497,7 +516,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
                   className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/80 hover:bg-rose-100 transition-colors cursor-pointer"
                   title="Wohnungsangebote im Treffbereich anzeigen"
                 >
-                  <Home className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <Building2 className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
                   <span>{apartmentsCount}</span>
                 </button>
               )}
@@ -589,8 +608,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {!isSearchSettingsOpen && schedule.options?.heatmap?.mode && schedule.options.heatmap.mode !== 'none' && (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
-                    🔥 {schedule.options.heatmap.mode === 'ubahn' ? 'U-Bahn' : schedule.options.heatmap.mode === 'sbahn' ? 'S-Bahn' : 'Autobahn'}
+                  <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400 font-bold bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
+                    <Flame className="w-3 h-3 text-amber-500 shrink-0" />
+                    <span>{schedule.options.heatmap.mode === 'ubahn' ? 'U-Bahn' : schedule.options.heatmap.mode === 'sbahn' ? 'S-Bahn' : 'Autobahn'}</span>
                   </span>
                 )}
                 <ChevronDown
@@ -675,13 +695,32 @@ export const Sidebar: React.FC<SidebarProps> = React.memo<SidebarProps>(({
       {isDesktopOpen && onResizeWidth && (
         <div
           id="sidebar-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Breite der Seitenleiste anpassen"
+          aria-valuemin={320}
+          aria-valuemax={840}
+          aria-valuenow={effectiveWidth}
+          tabIndex={0}
           onMouseDown={handleResizeStart}
           onTouchStart={handleResizeStart}
           onDoubleClick={handleResetWidth}
-          className={`hidden md:flex absolute top-0 right-0 bottom-0 w-2 cursor-col-resize z-40 group items-center justify-center transition-colors select-none ${
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onResizeWidth(Math.max(320, Math.min(840, effectiveWidth - 24)));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onResizeWidth(Math.max(320, Math.min(840, effectiveWidth + 24)));
+            } else if (e.key === 'Enter' || e.key === 'Home') {
+              e.preventDefault();
+              handleResetWidth();
+            }
+          }}
+          className={`hidden md:flex absolute top-0 right-0 bottom-0 w-2 cursor-col-resize z-40 group items-center justify-center transition-colors select-none focus:outline-none focus-visible:bg-blue-500/20 ${
             isDragging ? 'bg-blue-500/20' : 'hover:bg-blue-500/15'
           }`}
-          title="Breite anpassen (Doppelklick für Standard: 450px)"
+          title="Breite anpassen (Doppelklick oder Enter für Standard: 450px)"
         >
           <div
             className={`w-1 h-8 rounded-full transition-all ${
