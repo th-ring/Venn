@@ -1,4 +1,4 @@
-import * as turf from '@turf/turf';
+import { bbox as turfBbox, booleanPointInPolygon } from '@turf/turf';
 import {
   RentalDistrictProperties,
   RentalDistrictFeatureCollection,
@@ -92,6 +92,7 @@ export function getRentalChoroplethColor(avgRentColdSqm: number): string {
 }
 
 let cachedRentalGeoJson: RentalDistrictFeatureCollection | null = null;
+let cachedDistrictBboxes: Array<[number, number, number, number]> | null = null;
 let loadRentalPromise: Promise<RentalDistrictFeatureCollection | null> | null = null;
 
 /**
@@ -103,10 +104,18 @@ export async function loadRentalGeoJson(
   if (regionId !== 'munich-mvv') return null;
   if (cachedRentalGeoJson) return cachedRentalGeoJson;
   if (!loadRentalPromise) {
-    loadRentalPromise = import('../data/rental/munichRentalDistricts').then((m) => {
-      cachedRentalGeoJson = m.MUNICH_RENTAL_DISTRICTS_GEOJSON;
-      return cachedRentalGeoJson;
-    });
+    loadRentalPromise = import('../data/rental/munichRentalDistricts')
+      .then((m) => {
+        cachedRentalGeoJson = m.MUNICH_RENTAL_DISTRICTS_GEOJSON;
+        cachedDistrictBboxes = cachedRentalGeoJson.features.map(
+          (f) => turfBbox(f as any) as [number, number, number, number]
+        );
+        return cachedRentalGeoJson;
+      })
+      .catch((err) => {
+        loadRentalPromise = null;
+        throw err;
+      });
   }
   return loadRentalPromise;
 }
@@ -139,12 +148,20 @@ export function getRentalDistrictAtPoint(
     return null;
   }
 
-  const pt = turf.point([lng, lat]);
+  const pt: [number, number] = [lng, lat];
+  const features = geojson.features;
 
-  for (const feature of geojson.features) {
+  for (let i = 0; i < features.length; i++) {
+    const featureBbox = cachedDistrictBboxes?.[i];
+    if (
+      featureBbox &&
+      (lng < featureBbox[0] || lng > featureBbox[2] || lat < featureBbox[1] || lat > featureBbox[3])
+    ) {
+      continue;
+    }
     try {
-      if (turf.booleanPointInPolygon(pt, feature as any)) {
-        return feature.properties;
+      if (booleanPointInPolygon(pt, features[i] as any)) {
+        return features[i].properties;
       }
     } catch {
       // Ignore geometry errors

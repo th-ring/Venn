@@ -1,4 +1,11 @@
-import * as turf from '@turf/turf';
+import {
+  area as turfArea,
+  bbox as turfBbox,
+  booleanPointInPolygon,
+  distance as turfDistance,
+  flatten as turfFlatten,
+  pointOnFeature,
+} from '@turf/turf';
 import type {
   ApartmentListing,
   ApartmentCommuteScore,
@@ -217,31 +224,50 @@ export function filterApartmentsInPolygon(
   listings: ApartmentListing[],
   polygon: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null
 ): ApartmentListing[] {
-  if (!polygon || !polygon.geometry) return [];
+  if (!polygon || !polygon.geometry || listings.length === 0) return [];
 
   // Fast BBOX check first
-  let bbox: number[] | null = null;
+  let outerBbox: number[] | null = null;
   try {
-    bbox = turf.bbox(polygon as any);
+    outerBbox = turfBbox(polygon as any);
   } catch (err) {
     console.warn('Could not calculate bbox for intersection:', err);
   }
 
+  let geomBboxes: Array<number[] | null> | null = null;
+  if (polygon.geometry.type === 'GeometryCollection') {
+    geomBboxes = polygon.geometry.geometries.map((geom) => {
+      try {
+        return turfBbox(geom as any);
+      } catch {
+        return null;
+      }
+    });
+  }
+
   return listings.filter((apt) => {
-    if (bbox) {
-      if (apt.lng < bbox[0] || apt.lng > bbox[2] || apt.lat < bbox[1] || apt.lat > bbox[3]) {
+    if (outerBbox) {
+      if (apt.lng < outerBbox[0] || apt.lng > outerBbox[2] || apt.lat < outerBbox[1] || apt.lat > outerBbox[3]) {
         return false;
       }
     }
 
     try {
-      const pt = turf.point([apt.lng, apt.lat]);
+      const pt: [number, number] = [apt.lng, apt.lat];
       if (polygon.geometry.type === 'GeometryCollection') {
-        return polygon.geometry.geometries.some((geom) => {
-          return turf.booleanPointInPolygon(pt, geom as any);
-        });
+        const geoms = polygon.geometry.geometries;
+        for (let i = 0; i < geoms.length; i++) {
+          const gb = geomBboxes?.[i];
+          if (gb && (apt.lng < gb[0] || apt.lng > gb[2] || apt.lat < gb[1] || apt.lat > gb[3])) {
+            continue;
+          }
+          if (booleanPointInPolygon(pt, geoms[i] as any)) {
+            return true;
+          }
+        }
+        return false;
       }
-      return turf.booleanPointInPolygon(pt, polygon as any);
+      return booleanPointInPolygon(pt, polygon as any);
     } catch {
       return false;
     }
@@ -431,24 +457,24 @@ export function extractIntersectionSubAreas(
   const subAreas: IntersectionSubArea[] = [];
 
   try {
-    const flattened = turf.flatten(intersection as any);
+    const flattened = turfFlatten(intersection as any);
     const features = flattened.features as unknown as Array<GeoJSON.Feature<GeoJSON.Polygon>>;
 
     features.forEach((feature, index) => {
       if (!feature.geometry || feature.geometry.type !== 'Polygon') return;
 
-      const areaM2 = turf.area(feature);
+      const areaM2 = turfArea(feature);
       const areaKm2 = Math.round((areaM2 / 1_000_000) * 100) / 100;
       // Skip degenerate polygons (< 0.001 km² = 1000 m²)
       if (areaKm2 < 0.001) return;
 
-      const bbox = turf.bbox(feature) as [number, number, number, number];
+      const bbox = turfBbox(feature) as [number, number, number, number];
 
       // Calculate interior representative point for center
       let centerLat = (bbox[1] + bbox[3]) / 2;
       let centerLng = (bbox[0] + bbox[2]) / 2;
       try {
-        const pointOnPoly = turf.pointOnFeature(feature);
+        const pointOnPoly = pointOnFeature(feature);
         if (pointOnPoly && pointOnPoly.geometry) {
           centerLng = pointOnPoly.geometry.coordinates[0];
           centerLat = pointOnPoly.geometry.coordinates[1];
@@ -458,11 +484,13 @@ export function extractIntersectionSubAreas(
       const radiusKm = Math.max(0.5, Math.round(Math.sqrt((areaKm2 || 0.1) / Math.PI) * 10) / 10);
       const portalLinks = getPortalSearchLinks({ lat: centerLat, lng: centerLng }, bbox, radiusKm, city);
 
-      // Count listings inside this sub-polygon
+      // Count listings inside this sub-polygon (BBOX pre-check before point-in-polygon)
       const listingsInPoly = listings.filter((apt) => {
+        if (apt.lng < bbox[0] || apt.lng > bbox[2] || apt.lat < bbox[1] || apt.lat > bbox[3]) {
+          return false;
+        }
         try {
-          const pt = turf.point([apt.lng, apt.lat]);
-          return turf.booleanPointInPolygon(pt, feature);
+          return booleanPointInPolygon([apt.lng, apt.lat], feature);
         } catch {
           return false;
         }
@@ -510,9 +538,9 @@ export function estimateApartmentCommuteTime(
   mode: TransportMode = 'transit',
   schedule?: CommuteSchedule
 ): { travelTimeMinutes: number; distanceKm: number } {
-  const from = turf.point([origin.lng, origin.lat]);
-  const to = turf.point([destination.lng, destination.lat]);
-  const straightDistKm = turf.distance(from, to, { units: 'kilometers' });
+  const straightDistKm = turfDistance([origin.lng, origin.lat], [destination.lng, destination.lat], {
+    units: 'kilometers',
+  });
 
   let roadDistanceKm = straightDistKm;
   let travelTimeMin = 0;

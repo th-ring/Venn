@@ -1,10 +1,21 @@
 import L from 'leaflet';
 import { PersonProfile } from '../../types';
 
+const personPinIconCache = new Map<string, L.DivIcon>();
+const MAX_PERSON_ICON_CACHE = 100;
+const inspectionPinIconCache: { true?: L.DivIcon; false?: L.DivIcon } = {};
+const priorityTargetIconCache: Partial<Record<'ubahn' | 'sbahn' | 'highway', L.DivIcon>> = {};
+const apartmentIconCache = new Map<string, L.DivIcon>();
+const MAX_APARTMENT_ICON_CACHE = 500;
+
 /**
  * Creates a draggable Google-style vector teardrop pin for a person profile
  */
 export function createPersonPinIcon(name: string, color: string): L.DivIcon {
+  const cacheKey = `${name}\0${color}`;
+  const cached = personPinIconCache.get(cacheKey);
+  if (cached) return cached;
+
   const initial = (name.trim().charAt(0) || 'P').toUpperCase();
   const markerHtml = `
     <div style="cursor: grab; display: inline-block; filter: drop-shadow(0 3px 6px rgba(0,0,0,0.32)); transition: transform 0.15s ease;" title="${name} (Verschieben um Standort zu ändern)">
@@ -16,19 +27,28 @@ export function createPersonPinIcon(name: string, color: string): L.DivIcon {
     </div>
   `;
 
-  return L.divIcon({
+  const icon = L.divIcon({
     className: 'custom-person-pin',
     html: markerHtml,
     iconSize: [32, 40],
     iconAnchor: [16, 40],
     popupAnchor: [0, -38],
   });
+
+  if (personPinIconCache.size >= MAX_PERSON_ICON_CACHE) {
+    personPinIconCache.clear();
+  }
+  personPinIconCache.set(cacheKey, icon);
+  return icon;
 }
 
 /**
  * Creates an inspection point pin icon (Google-style green checkmark or red alert teardrop)
  */
 export function createInspectionPinIcon(allWithinLimit: boolean): L.DivIcon {
+  const cached = allWithinLimit ? inspectionPinIconCache.true : inspectionPinIconCache.false;
+  if (cached) return cached;
+
   const pinBg = allWithinLimit ? '#1e8e3e' : '#d93025';
   const iconMarkup = allWithinLimit
     ? `<path d="M12 14.5L14.8 17.5L20 11.5" stroke="#1e8e3e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
@@ -44,19 +64,29 @@ export function createInspectionPinIcon(allWithinLimit: boolean): L.DivIcon {
     </div>
   `;
 
-  return L.divIcon({
+  const icon = L.divIcon({
     className: 'custom-inspection-pin',
     html: pinIconHtml,
     iconSize: [32, 40],
     iconAnchor: [16, 40],
     popupAnchor: [0, -38],
   });
+
+  if (allWithinLimit) {
+    inspectionPinIconCache.true = icon;
+  } else {
+    inspectionPinIconCache.false = icon;
+  }
+  return icon;
 }
 
 /**
  * Creates a circular station/junction badge for priority heatmap points
  */
 export function createPriorityTargetIcon(type: 'ubahn' | 'sbahn' | 'highway'): L.DivIcon {
+  const cached = priorityTargetIconCache[type];
+  if (cached) return cached;
+
   const bg =
     type === 'ubahn' ? '#1a73e8' : type === 'sbahn' ? '#1e8e3e' : '#e37400';
   const letter = type === 'ubahn' ? 'U' : type === 'sbahn' ? 'S' : 'A';
@@ -81,13 +111,15 @@ export function createPriorityTargetIcon(type: 'ubahn' | 'sbahn' | 'highway'): L
     </div>
   `;
 
-  return L.divIcon({
+  const icon = L.divIcon({
     html: markerHtml,
     className: 'priority-target-marker',
     iconSize: [22, 22],
     iconAnchor: [11, 11],
     popupAnchor: [0, -11],
   });
+  priorityTargetIconCache[type] = icon;
+  return icon;
 }
 
 /**
@@ -132,6 +164,10 @@ export function createApartmentMarkerIcon(
   isDark = false
 ): L.DivIcon {
   const formattedPrice = price >= 1000 ? `${(price / 1000).toFixed(price % 1000 === 0 ? 0 : 1)}k €` : `${price} €`;
+  const cacheKey = `${formattedPrice}|${isSelected ? 1 : 0}|${isDark ? 1 : 0}`;
+  const cached = apartmentIconCache.get(cacheKey);
+  if (cached) return cached;
+
   const bg = isSelected
     ? (isDark ? '#38bdf8' : '#0284c7')
     : (isDark ? '#f43f5e' : '#e11d48');
@@ -164,12 +200,18 @@ export function createApartmentMarkerIcon(
     </div>
   `;
 
-  return L.divIcon({
+  const icon = L.divIcon({
     html: markerHtml,
     className: 'apartment-price-marker',
     iconSize: [60, 24],
     iconAnchor: [30, 12],
     popupAnchor: [0, -14],
   });
+
+  if (apartmentIconCache.size >= MAX_APARTMENT_ICON_CACHE) {
+    apartmentIconCache.clear();
+  }
+  apartmentIconCache.set(cacheKey, icon);
+  return icon;
 }
 

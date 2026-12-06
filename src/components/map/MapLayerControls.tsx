@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   BasemapPlatform,
   MapVariant,
@@ -181,7 +181,10 @@ interface MapLayerControlsProps {
   onToggleShowQuickAccess?: () => void;
 }
 
-export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
+const NOOP = () => {};
+const EMPTY_APARTMENTS: ApartmentListing[] = [];
+
+export const MapLayerControls: React.FC<MapLayerControlsProps> = React.memo(({
   activePlatform,
   activeVariant,
   onSelectPlatform,
@@ -214,7 +217,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
   poiIconSettings,
   onUpdatePoiIcons,
   intersectionAreaKm2,
-  apartmentListings = [],
+  apartmentListings = EMPTY_APARTMENTS,
   onOpenApartmentManager,
   apartmentFilterSettings,
   onUpdateApartmentFilter,
@@ -224,7 +227,6 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
   onToggleShowQuickAccess: propOnToggleShowQuickAccess,
 }) => {
   const [isLayerPanelOpen, setIsLayerPanelOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
 
   const [internalShowQuickAccess, setInternalShowQuickAccess] = useState<boolean>(() => {
     if (typeof localStorage !== 'undefined') {
@@ -237,7 +239,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
   const isQuickAccessVisible =
     propShowQuickAccess !== undefined ? propShowQuickAccess : internalShowQuickAccess;
 
-  const handleToggleQuickAccess = () => {
+  const handleToggleQuickAccess = useCallback(() => {
     if (propOnToggleShowQuickAccess) {
       propOnToggleShowQuickAccess();
     } else {
@@ -249,7 +251,24 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
         return next;
       });
     }
-  };
+  }, [propOnToggleShowQuickAccess]);
+
+  const handleToggleLayerPanel = useCallback(() => {
+    setIsLayerPanelOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseLayerPanel = useCallback(() => {
+    setIsLayerPanelOpen(false);
+  }, []);
+
+  const hasGoogleMapsKey = useMemo(
+    () => (isLayerPanelOpen ? !!getGoogleMapsApiKey() : false),
+    [isLayerPanelOpen]
+  );
+  const hasOrsKey = useMemo(
+    () => (isLayerPanelOpen ? !!getOrsApiKey() : false),
+    [isLayerPanelOpen]
+  );
 
   const isOnlyIntersectionActive =
     showOnlyIntersection !== undefined
@@ -257,17 +276,29 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
       : !showIndividualIsochrones && showIntersectionLayer;
 
   // Calculate active layers count
-  const activeLayersCount = [
-    !hiddenLayers.has('inspection'),
-    !hiddenLayers.has('persons'),
-    apartmentListings.length > 0 && !hiddenLayers.has('apartments'),
-    poiIconSettings.visible && !hiddenLayers.has('poi_icons'),
-    showIntersectionLayer && !hiddenLayers.has('intersection'),
-    heatmapSettings && heatmapSettings.mode !== 'none' && !hiddenLayers.has('heatmap'),
-    showIndividualIsochrones && !hiddenLayers.has('isochrones'),
-    rentalSettings?.enabled && !hiddenLayers.has('rental'),
-    !hiddenLayers.has('basemap'),
-  ].filter(Boolean).length;
+  const activeLayersCount = useMemo(
+    () =>
+      [
+        !hiddenLayers.has('inspection'),
+        !hiddenLayers.has('persons'),
+        apartmentListings.length > 0 && !hiddenLayers.has('apartments'),
+        poiIconSettings.visible && !hiddenLayers.has('poi_icons'),
+        showIntersectionLayer && !hiddenLayers.has('intersection'),
+        heatmapSettings && heatmapSettings.mode !== 'none' && !hiddenLayers.has('heatmap'),
+        showIndividualIsochrones && !hiddenLayers.has('isochrones'),
+        rentalSettings?.enabled && !hiddenLayers.has('rental'),
+        !hiddenLayers.has('basemap'),
+      ].filter(Boolean).length,
+    [
+      hiddenLayers,
+      apartmentListings.length,
+      poiIconSettings.visible,
+      showIntersectionLayer,
+      heatmapSettings,
+      showIndividualIsochrones,
+      rentalSettings?.enabled,
+    ]
+  );
 
   const renderQuickAccessButton = (layerId: LayerId) => {
     switch (layerId) {
@@ -528,7 +559,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
           <button
             id="btn-layer-manager-toggle"
             type="button"
-            onClick={() => setIsLayerPanelOpen((prev) => !prev)}
+            onClick={handleToggleLayerPanel}
             title="Karten-Ebenen, Reihenfolge & Filter anpassen"
             className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full shadow-md border transition-colors flex items-center gap-1.5 sm:gap-2 backdrop-blur-md text-xs font-medium cursor-pointer ${
               isLayerPanelOpen
@@ -594,7 +625,7 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
       {/* Layer Management Drawer / Panel */}
       <LayerManagerPanel
         isOpen={isLayerPanelOpen}
-        onClose={() => setIsLayerPanelOpen(false)}
+        onClose={handleCloseLayerPanel}
         showQuickAccess={isQuickAccessVisible}
         onToggleShowQuickAccess={handleToggleQuickAccess}
         layerOrder={layerOrder}
@@ -608,11 +639,11 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
         showIntersectionLayer={showIntersectionLayer}
         onToggleIntersectionLayer={onToggleIntersectionLayer}
         showIndividualIsochrones={showIndividualIsochrones}
-        onToggleIndividualIsochrones={onToggleIndividualIsochrones || (() => {})}
+        onToggleIndividualIsochrones={onToggleIndividualIsochrones || NOOP}
         showOnlyIntersection={isOnlyIntersectionActive}
-        onToggleOnlyIntersection={onToggleOnlyIntersection || (() => {})}
+        onToggleOnlyIntersection={onToggleOnlyIntersection || NOOP}
         onlyResidential={onlyResidential}
-        onToggleOnlyResidential={onToggleOnlyResidential || (() => {})}
+        onToggleOnlyResidential={onToggleOnlyResidential || NOOP}
         heatmapSettings={heatmapSettings}
         onUpdateHeatmap={onUpdateHeatmap}
         rentalSettings={rentalSettings}
@@ -623,8 +654,8 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
         activeVariant={activeVariant}
         onSelectPlatform={onSelectPlatform}
         onSelectVariant={onSelectVariant}
-        hasGoogleMapsKey={!!getGoogleMapsApiKey()}
-        hasOrsKey={!!getOrsApiKey()}
+        hasGoogleMapsKey={hasGoogleMapsKey}
+        hasOrsKey={hasOrsKey}
         onOpenApiKeySettings={onOpenApiKeySettings}
         intersectionAreaKm2={intersectionAreaKm2}
         showRailwayOverlay={showRailwayOverlay}
@@ -691,4 +722,4 @@ export const MapLayerControls: React.FC<MapLayerControlsProps> = ({
       )}
     </>
   );
-};
+});

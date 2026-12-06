@@ -1,5 +1,4 @@
 import GoogleMutant from 'leaflet.gridlayer.googlemutant/src/Leaflet.GoogleMutant.mjs';
-import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
 import L from 'leaflet';
 import { BasemapPlatform, MapVariant } from '../types';
 
@@ -51,11 +50,18 @@ export async function loadGoogleMapsJsApi(apiKey: string): Promise<void> {
 
   if (currentLoadedKey !== trimmedKey || !loaderPromise) {
     currentLoadedKey = trimmedKey;
-    setOptions({
-      key: trimmedKey,
-      v: 'weekly',
-    });
-    loaderPromise = importLibrary('maps').then(() => undefined);
+    loaderPromise = import('@googlemaps/js-api-loader')
+      .then(({ setOptions, importLibrary }) => {
+        setOptions({
+          key: trimmedKey,
+          v: 'weekly',
+        });
+        return importLibrary('maps').then(() => undefined);
+      })
+      .catch((err) => {
+        loaderPromise = null;
+        throw err;
+      });
   }
 
   return loaderPromise;

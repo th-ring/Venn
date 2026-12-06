@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import * as turf from '@turf/turf';
+import { bbox as turfBbox, booleanPointInPolygon, center as turfCenter } from '@turf/turf';
 import {
   PersonProfile,
   CalculationResult,
@@ -104,6 +104,15 @@ interface MapComponentProps {
   activeRoutes?: CalculatedRoute[];
 }
 
+const NOOP_REORDER = (_fromIndex: number, _toIndex: number) => {};
+const NOOP_RESET = () => {};
+const NOOP_TOGGLE_LAYER = (_layerId: LayerId) => {};
+const NOOP_UPDATE_POI = (_settings: Partial<PoiIconSettings>) => {};
+const EMPTY_HIDDEN_LAYERS = new Set<LayerId>();
+const EMPTY_APARTMENTS: ApartmentListing[] = [];
+const EMPTY_ROUTES: CalculatedRoute[] = [];
+const highwayAreaCenterCache = new WeakMap<object, [number, number]>();
+
 export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponentProps>(({
   profiles,
   result,
@@ -128,43 +137,60 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
   onBasemapChange,
   onOpenApiKeySettings,
   layerOrder = DEFAULT_LAYER_ORDER,
-  onReorderLayer = () => {},
-  onResetLayerOrder = () => {},
-  hiddenLayers = new Set<LayerId>(),
-  onToggleLayerVisibility = () => {},
+  onReorderLayer = NOOP_REORDER,
+  onResetLayerOrder = NOOP_RESET,
+  hiddenLayers = EMPTY_HIDDEN_LAYERS,
+  onToggleLayerVisibility = NOOP_TOGGLE_LAYER,
   poiIconSettings = DEFAULT_POI_ICON_SETTINGS,
-  onUpdatePoiIcons = () => {},
+  onUpdatePoiIcons = NOOP_UPDATE_POI,
   onToggleProfileVisibility,
-  apartmentListings = [],
+  apartmentListings = EMPTY_APARTMENTS,
   selectedApartmentId,
   onSelectApartment,
   onOpenApartmentManager,
   apartmentFilterSettings: propApartmentFilter,
   onUpdateApartmentFilter: propOnUpdateApartmentFilter,
   isInspectionActive = false,
-  activeRoutes = [],
+  activeRoutes = EMPTY_ROUTES,
 }) => {
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const { isDark } = useTheme();
 
+  // Stable callback & state refs so Leaflet listeners never go stale or trigger full layer rebuilds
+  const onSelectInspectionPointRef = useRef(onSelectInspectionPoint);
+  onSelectInspectionPointRef.current = onSelectInspectionPoint;
+  const onUpdatePersonPositionRef = useRef(onUpdatePersonPosition);
+  onUpdatePersonPositionRef.current = onUpdatePersonPosition;
+  const onSelectApartmentRef = useRef(onSelectApartment);
+  onSelectApartmentRef.current = onSelectApartment;
+  const onBasemapChangeRef = useRef(onBasemapChange);
+  onBasemapChangeRef.current = onBasemapChange;
+  const propOnUpdateApartmentFilterRef = useRef(propOnUpdateApartmentFilter);
+  propOnUpdateApartmentFilterRef.current = propOnUpdateApartmentFilter;
+
   // Apartment layer filter state (with local fallback)
   const [internalApartmentFilter, setInternalApartmentFilter] = useState<ApartmentFilterSettings>(
     () => propApartmentFilter || DEFAULT_APARTMENT_FILTER
   );
   const activeApartmentFilter = propApartmentFilter || internalApartmentFilter;
-  const handleUpdateApartmentFilter = (settings: Partial<ApartmentFilterSettings>) => {
-    if (propOnUpdateApartmentFilter) {
-      propOnUpdateApartmentFilter(settings);
+  const handleUpdateApartmentFilter = useCallback((settings: Partial<ApartmentFilterSettings>) => {
+    if (propOnUpdateApartmentFilterRef.current) {
+      propOnUpdateApartmentFilterRef.current(settings);
     } else {
       setInternalApartmentFilter((prev) => ({ ...prev, ...settings }));
     }
-  };
+  }, []);
 
   // Basemap platform & variant management
   const [activePlatform, setActivePlatform] = useState<BasemapPlatform>(() => getBasemapPlatform());
   const [activeVariant, setActiveVariant] = useState<MapVariant>(() => getMapVariant());
+  const activePlatformRef = useRef(activePlatform);
+  activePlatformRef.current = activePlatform;
+  const activeVariantRef = useRef(activeVariant);
+  activeVariantRef.current = activeVariant;
+
   const [showRailwayOverlay, setShowRailwayOverlay] = useState<boolean>(() => getRailwayOverlayEnabled());
   const [isBasemapLoading, setIsBasemapLoading] = useState(false);
   const [basemapError, setBasemapError] = useState<string | null>(null);
@@ -172,11 +198,30 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
   const profilesRef = useRef(profiles);
   profilesRef.current = profiles;
+  const resultRef = useRef(result);
+  resultRef.current = result;
 
-  // Memoize visual properties of profiles to prevent re-parsing Leaflet layers during slider drag
-  const profilesVisualKey = profiles
-    .map((p) => `${p.id}:${p.visible}:${p.color}:${p.name}:${p.mode}:${p.lat}:${p.lng}:${p.travelTimeMinutes}`)
-    .join('|');
+  // Per-layer visibility booleans so toggling one layer does not rebuild unrelated Leaflet layers
+  const isPersonsHidden = hiddenLayers.has('persons');
+  const isInspectionHidden = hiddenLayers.has('inspection');
+  const isIsochronesHidden = hiddenLayers.has('isochrones');
+  const isIntersectionHidden = hiddenLayers.has('intersection');
+  const isHeatmapHidden = hiddenLayers.has('heatmap');
+  const isPoiHidden = hiddenLayers.has('poi_icons');
+  const isApartmentsHidden = hiddenLayers.has('apartments');
+  const isRentalHidden = hiddenLayers.has('rental');
+
+  // Visual key for isochrones (used for diffing without unnecessary GeoJSON re-parsing)
+  const isochronesRenderKey = useMemo(
+    () =>
+      `${isDark ? 1 : 0}|${profiles
+        .map(
+          (p, idx) =>
+            `${idx}:${p.id}:${p.visible}:${p.color}:${p.name}:${p.travelTimeMinutes}:${p.mode}`
+        )
+        .join('|')}`,
+    [profiles, isDark]
+  );
 
   // Subscribe to live highway dataset updates
   useEffect(() => {
@@ -232,6 +277,39 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
   const personsLayerRef = useRef<L.LayerGroup | null>(null);
   const routesLayerRef = useRef<L.LayerGroup | null>(null);
   const inspectionMarkerRef = useRef<L.Marker | null>(null);
+
+  // Per-layer diffing / caching refs to prevent redundant DOM & GeoJSON rebuilds
+  const personsMarkersRef = useRef<
+    Map<string, { marker: L.Marker; lat: number; lng: number; iconKey: string; popupKey: string }>
+  >(new Map());
+  const isochroneLayersMapRef = useRef<
+    Map<string, { poly: any; sigKey: string; layer: L.GeoJSON }>
+  >(new Map());
+  const renderedIsochronesRef = useRef<{
+    isochrones: CalculationResult['isochrones'] | undefined;
+    key: string;
+  } | null>(null);
+  const renderedIntersectionRef = useRef<{
+    intersection: any;
+    areaKm2: any;
+    rawAreaKm2: any;
+    onlyResidential: boolean;
+    isDark: boolean;
+  } | null>(null);
+  const heatmapRenderedRef = useRef<{
+    zones: any;
+    isDark: boolean;
+    layers: Array<{ zone: any; layer: L.GeoJSON }>;
+  } | null>(null);
+  const aptMarkersRef = useRef<
+    Map<string, { marker: L.Marker; apt: ApartmentListing; isSelected: boolean; isDark: boolean }>
+  >(new Map());
+  const rentalOpacityRef = useRef<number>(rentalSettings?.opacity ?? 0.35);
+  const rentalStateRef = useRef<{
+    regionId: string;
+    isDark: boolean;
+    layer: L.GeoJSON;
+  } | null>(null);
 
   // Initialize map once with custom panes for deterministic layer ordering & hover hierarchy
   useEffect(() => {
@@ -311,7 +389,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
     // Handle map clicks for inspection
     map.on('click', (e: L.LeafletMouseEvent) => {
-      onSelectInspectionPoint(e.latlng.lat, e.latlng.lng);
+      onSelectInspectionPointRef.current(e.latlng.lat, e.latlng.lng);
     });
 
     // Observe container size changes with debouncing to avoid mobile address-bar jitter
@@ -346,9 +424,17 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         isochronesLayerRef.current?.clearLayers();
         heatmapLayerRef.current?.clearLayers();
         intersectionLayerRef.current?.clearLayers();
+        routesLayerRef.current?.clearLayers();
         apartmentsLayerRef.current?.clearLayers();
         poiIconsLayerRef.current?.clearLayers();
         personsLayerRef.current?.clearLayers();
+        personsMarkersRef.current.clear();
+        isochroneLayersMapRef.current.clear();
+        aptMarkersRef.current.clear();
+        renderedIsochronesRef.current = null;
+        renderedIntersectionRef.current = null;
+        heatmapRenderedRef.current = null;
+        rentalStateRef.current = null;
         if (inspectionMarkerRef.current) {
           inspectionMarkerRef.current.remove();
           inspectionMarkerRef.current = null;
@@ -375,6 +461,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         isochronesLayerRef.current = null;
         heatmapLayerRef.current = null;
         intersectionLayerRef.current = null;
+        routesLayerRef.current = null;
         apartmentsLayerRef.current = null;
         poiIconsLayerRef.current = null;
         personsLayerRef.current = null;
@@ -425,13 +512,13 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
     }
   }, [showRailwayOverlay]);
 
-  const handleToggleRailwayOverlay = () => {
+  const handleToggleRailwayOverlay = useCallback(() => {
     setShowRailwayOverlay((prev) => {
       const next = !prev;
       setRailwayOverlayEnabled(next);
       return next;
     });
-  };
+  }, []);
 
   // Switch basemap layer dynamically
   useEffect(() => {
@@ -513,26 +600,27 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
     };
   }, [activePlatform, activeVariant]);
 
-  const handleSelectPlatform = (platform: BasemapPlatform) => {
+  const handleSelectPlatform = useCallback((platform: BasemapPlatform) => {
     setActivePlatform(platform);
     setBasemapPlatform(platform);
 
-    let nextVariant = activeVariant;
-    if (platform === 'carto' && !['carto_light', 'carto_dark', 'carto_voyager'].includes(activeVariant)) {
+    const currentVariant = activeVariantRef.current;
+    let nextVariant = currentVariant;
+    if (platform === 'carto' && !['carto_light', 'carto_dark', 'carto_voyager'].includes(currentVariant)) {
       nextVariant = 'carto_light';
       setActiveVariant('carto_light');
       setMapVariant('carto_light');
-    } else if ((platform === 'memomaps' || platform === 'opnv') && activeVariant !== 'memomaps') {
+    } else if ((platform === 'memomaps' || platform === 'opnv') && currentVariant !== 'memomaps') {
       nextVariant = 'memomaps';
       setActiveVariant('memomaps');
       setMapVariant('memomaps');
-    } else if (platform === 'osm' && ['carto_light', 'carto_dark', 'carto_voyager', 'memomaps'].includes(activeVariant)) {
+    } else if (platform === 'osm' && ['carto_light', 'carto_dark', 'carto_voyager', 'memomaps'].includes(currentVariant)) {
       nextVariant = 'normal';
       setActiveVariant('normal');
       setMapVariant('normal');
     } else if (
       platform === 'google' &&
-      ['carto_light', 'carto_dark', 'carto_voyager', 'topo', 'memomaps', 'railway'].includes(activeVariant)
+      ['carto_light', 'carto_dark', 'carto_voyager', 'topo', 'memomaps', 'railway'].includes(currentVariant)
     ) {
       nextVariant = 'normal';
       setActiveVariant('normal');
@@ -541,35 +629,67 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
     const composite = `${platform}_${nextVariant}` as BasemapProvider;
     setSelectedBasemap(composite);
-    if (onBasemapChange) {
-      onBasemapChange(composite);
+    if (onBasemapChangeRef.current) {
+      onBasemapChangeRef.current(composite);
     }
-  };
+  }, []);
 
-  const handleSelectVariant = (variant: MapVariant) => {
+  const handleSelectVariant = useCallback((variant: MapVariant) => {
     setActiveVariant(variant);
     setMapVariant(variant);
-    const composite = `${activePlatform}_${variant}` as BasemapProvider;
+    const composite = `${activePlatformRef.current}_${variant}` as BasemapProvider;
     setSelectedBasemap(composite);
-    if (onBasemapChange) {
-      onBasemapChange(composite);
+    if (onBasemapChangeRef.current) {
+      onBasemapChangeRef.current(composite);
     }
-  };
+  }, []);
 
-  // 1. Render Draggable Person Markers (Pane: pane-persons)
+  // 1. Render Draggable Person Markers (Pane: pane-persons) with marker reuse/diffing
   useEffect(() => {
+    const map = mapRef.current;
     const personsGroup = personsLayerRef.current;
-    if (!personsGroup || !mapRef.current) return;
+    if (!personsGroup || !map) return;
 
-    personsGroup.clearLayers();
+    if (isPersonsHidden) {
+      if (map.hasLayer(personsGroup)) {
+        map.removeLayer(personsGroup);
+      }
+      return;
+    }
 
-    if (hiddenLayers.has('persons')) return;
+    if (!map.hasLayer(personsGroup)) {
+      personsGroup.addTo(map);
+    }
+
+    const existingMap = personsMarkersRef.current;
+    const activeIds = new Set<string>();
 
     profiles.forEach((profile) => {
       if (!profile.visible) return;
+      activeIds.add(profile.id);
+
+      const iconKey = `${profile.name}\0${profile.color}`;
+      const popupKey = `${profile.name}\0${profile.color}\0${profile.address}\0${profile.travelTimeMinutes}\0${profile.mode}`;
+      const existing = existingMap.get(profile.id);
+
+      if (existing) {
+        if (existing.lat !== profile.lat || existing.lng !== profile.lng) {
+          existing.marker.setLatLng([profile.lat, profile.lng]);
+          existing.lat = profile.lat;
+          existing.lng = profile.lng;
+        }
+        if (existing.iconKey !== iconKey) {
+          existing.marker.setIcon(createPersonPinIcon(profile.name, profile.color));
+          existing.iconKey = iconKey;
+        }
+        if (existing.popupKey !== popupKey) {
+          existing.marker.setPopupContent(createPersonPopupHtml(profile));
+          existing.popupKey = popupKey;
+        }
+        return;
+      }
 
       const customIcon = createPersonPinIcon(profile.name, profile.color);
-
       const marker = L.marker([profile.lat, profile.lng], {
         icon: customIcon,
         draggable: true,
@@ -579,20 +699,35 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
       marker.on('dragend', (e: any) => {
         const newLatLng = e.target.getLatLng();
-        onUpdatePersonPosition(profile.id, newLatLng.lat, newLatLng.lng);
+        onUpdatePersonPositionRef.current(profile.id, newLatLng.lat, newLatLng.lng);
       });
 
       marker.bindPopup(createPersonPopupHtml(profile));
       marker.addTo(personsGroup);
+
+      existingMap.set(profile.id, {
+        marker,
+        lat: profile.lat,
+        lng: profile.lng,
+        iconKey,
+        popupKey,
+      });
     });
-  }, [profiles, onUpdatePersonPosition, hiddenLayers]);
+
+    for (const [id, entry] of existingMap.entries()) {
+      if (!activeIds.has(id)) {
+        personsGroup.removeLayer(entry.marker);
+        existingMap.delete(id);
+      }
+    }
+  }, [profiles, isPersonsHidden]);
 
   // 2. Render Inspection Point Pin (Pane: pane-inspection)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    if (!inspectionPoint || hiddenLayers.has('inspection')) {
+    if (!inspectionPoint || isInspectionHidden) {
       if (inspectionMarkerRef.current) {
         inspectionMarkerRef.current.remove();
         inspectionMarkerRef.current = null;
@@ -613,7 +748,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
       }).addTo(map);
       inspectionMarkerRef.current = marker;
     }
-  }, [inspectionPoint, hiddenLayers]);
+  }, [inspectionPoint, isInspectionHidden]);
 
   // 2b. Render On-Demand Active Routes (Pane: pane-routes)
   useEffect(() => {
@@ -668,25 +803,58 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
   }, [activeRoutes, isDark]);
 
   // 3. Render Individual Person Isochrones (Pane: pane-isochrones)
-
   useEffect(() => {
+    const map = mapRef.current;
     const isochronesGroup = isochronesLayerRef.current;
-    if (!isochronesGroup || !mapRef.current) return;
+    if (!isochronesGroup || !map) return;
 
-    isochronesGroup.clearLayers();
+    if (!result || !showIndividualIsochrones || isIsochronesHidden) {
+      if (map.hasLayer(isochronesGroup)) {
+        map.removeLayer(isochronesGroup);
+      }
+      if (!result) {
+        isochronesGroup.clearLayers();
+        isochroneLayersMapRef.current.clear();
+        renderedIsochronesRef.current = null;
+      }
+      return;
+    }
 
-    if (!result || !showIndividualIsochrones || hiddenLayers.has('isochrones')) return;
+    if (!map.hasLayer(isochronesGroup)) {
+      isochronesGroup.addTo(map);
+    }
+
+    if (
+      renderedIsochronesRef.current?.isochrones === result.isochrones &&
+      renderedIsochronesRef.current?.key === isochronesRenderKey
+    ) {
+      return;
+    }
 
     if (mapContainerRef.current) {
       injectMapPatternDefs(mapContainerRef.current, isDark);
     }
+
+    const existingMap = isochroneLayersMapRef.current;
+    const activeIds = new Set<string>();
 
     profilesRef.current.forEach((profile, profileIdx) => {
       if (!profile.visible) return;
       const poly = result.isochrones[profile.id];
       if (!poly || !poly.geometry || !poly.geometry.coordinates || (poly.geometry.coordinates as any).length === 0) return;
 
+      activeIds.add(profile.id);
       const signature = getProfileLineSignature(profileIdx, isDark);
+      const sigKey = `${profileIdx}|${profile.color}|${profile.name}|${profile.travelTimeMinutes}|${profile.mode}|${isDark ? 1 : 0}`;
+      const existing = existingMap.get(profile.id);
+
+      if (existing && existing.poly === poly && existing.sigKey === sigKey) {
+        return;
+      }
+
+      if (existing) {
+        isochronesGroup.removeLayer(existing.layer);
+      }
 
       const layer = L.geoJSON(poly as any, {
         pane: 'pane-isochrones',
@@ -703,7 +871,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         onEachFeature: (_, fLayer) => {
           fLayer.on({
             click: (e: L.LeafletMouseEvent) => {
-              onSelectInspectionPoint(e.latlng.lat, e.latlng.lng);
+              onSelectInspectionPointRef.current(e.latlng.lat, e.latlng.lng);
             },
           });
         },
@@ -723,23 +891,65 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
       );
 
       layer.addTo(isochronesGroup);
+      existingMap.set(profile.id, { poly, sigKey, layer });
     });
-  }, [result, profilesVisualKey, showIndividualIsochrones, hiddenLayers, onSelectInspectionPoint, isDark]);
+
+    for (const [id, entry] of existingMap.entries()) {
+      if (!activeIds.has(id)) {
+        isochronesGroup.removeLayer(entry.layer);
+        existingMap.delete(id);
+      }
+    }
+
+    renderedIsochronesRef.current = {
+      isochrones: result.isochrones,
+      key: isochronesRenderKey,
+    };
+  }, [result?.isochrones, isochronesRenderKey, showIndividualIsochrones, isIsochronesHidden, isDark]);
 
   // 4. Render Golden Intersection Layer (Pane: pane-intersection)
   useEffect(() => {
+    const map = mapRef.current;
     const intersectionGroup = intersectionLayerRef.current;
-    if (!intersectionGroup || !mapRef.current) return;
+    if (!intersectionGroup || !map) return;
+
+    const intersection = result?.intersection;
+    if (!intersection || !showIntersectionLayer || isIntersectionHidden) {
+      if (map.hasLayer(intersectionGroup)) {
+        map.removeLayer(intersectionGroup);
+      }
+      if (!intersection) {
+        intersectionGroup.clearLayers();
+        renderedIntersectionRef.current = null;
+      }
+      return;
+    }
+
+    if (!map.hasLayer(intersectionGroup)) {
+      intersectionGroup.addTo(map);
+    }
+
+    const areaKm2 = result?.intersectionAreaKm2;
+    const rawAreaKm2 = result?.rawIntersectionAreaKm2;
+    const prev = renderedIntersectionRef.current;
+    if (
+      prev &&
+      prev.intersection === intersection &&
+      prev.areaKm2 === areaKm2 &&
+      prev.rawAreaKm2 === rawAreaKm2 &&
+      prev.onlyResidential === onlyResidential &&
+      prev.isDark === isDark
+    ) {
+      return;
+    }
 
     intersectionGroup.clearLayers();
-
-    if (!result?.intersection || !showIntersectionLayer || hiddenLayers.has('intersection')) return;
 
     if (mapContainerRef.current) {
       injectMapPatternDefs(mapContainerRef.current, isDark);
     }
 
-    const intersectionLayer = L.geoJSON(result.intersection as any, {
+    const intersectionLayer = L.geoJSON(intersection as any, {
       pane: 'pane-intersection',
       style: {
         color: isDark
@@ -758,7 +968,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
       onEachFeature: (_, fLayer) => {
         fLayer.on({
           click: (e: L.LeafletMouseEvent) => {
-            onSelectInspectionPoint(e.latlng.lat, e.latlng.lng);
+            onSelectInspectionPointRef.current(e.latlng.lat, e.latlng.lng);
           },
         });
       },
@@ -768,10 +978,10 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
       `<div style="font-weight: 600; color: ${isDark ? '#34d399' : '#065f46'}; font-size: 12px;">${
         onlyResidential ? 'Gemeinsamer Wohnbereich' : 'Gemeinsamer Schnittbereich'
       }</div><div style="font-size: 11px; color: ${isDark ? '#a7f3d0' : '#047857'};">Fläche: ca. ${
-        result.intersectionAreaKm2
+        areaKm2
       } km²${
-        onlyResidential && result.rawIntersectionAreaKm2
-          ? ` (von ${result.rawIntersectionAreaKm2} km² Gesamt)`
+        onlyResidential && rawAreaKm2
+          ? ` (von ${rawAreaKm2} km² Gesamt)`
           : ''
       }<br/>${
         onlyResidential
@@ -782,20 +992,64 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
     );
 
     intersectionLayer.addTo(intersectionGroup);
-  }, [result, showIntersectionLayer, onlyResidential, hiddenLayers, onSelectInspectionPoint, isDark]);
+    renderedIntersectionRef.current = {
+      intersection,
+      areaKm2,
+      rawAreaKm2,
+      onlyResidential,
+      isDark,
+    };
+  }, [
+    result?.intersection,
+    result?.intersectionAreaKm2,
+    result?.rawIntersectionAreaKm2,
+    showIntersectionLayer,
+    onlyResidential,
+    isIntersectionHidden,
+    isDark,
+  ]);
 
   // 5. Render Priority Heatmap Layer (Pane: pane-heatmap)
   // Direct render from Web Worker pre-calculated zones (zero main-thread blocking)
   useEffect(() => {
+    const map = mapRef.current;
     const heatmapGroup = heatmapLayerRef.current;
-    if (!heatmapGroup || !mapRef.current) return;
-
-    heatmapGroup.clearLayers();
+    if (!heatmapGroup || !map) return;
 
     const zones = result?.heatmapZones;
-    if (!zones || zones.length === 0 || hiddenLayers.has('heatmap')) {
+    if (!zones || zones.length === 0 || isHeatmapHidden) {
+      if (map.hasLayer(heatmapGroup)) {
+        map.removeLayer(heatmapGroup);
+      }
+      if (!zones || zones.length === 0) {
+        heatmapGroup.clearLayers();
+        heatmapRenderedRef.current = null;
+      }
       return;
     }
+
+    if (!map.hasLayer(heatmapGroup)) {
+      heatmapGroup.addTo(map);
+    }
+
+    const intensity = heatmapSettings?.intensity ?? 0.65;
+    const prev = heatmapRenderedRef.current;
+    if (prev && prev.zones === zones && prev.isDark === isDark) {
+      // Update opacity styles in-place without re-parsing GeoJSON when intensity slider moves
+      prev.layers.forEach(({ zone, layer }) => {
+        layer.setStyle({
+          opacity: Math.min(0.95, intensity * 1.15),
+          fillOpacity: Math.min(
+            0.85,
+            intensity * (zone.tier === 'tier1' ? 0.75 : zone.tier === 'tier2' ? 0.55 : 0.38)
+          ),
+        });
+      });
+      return;
+    }
+
+    heatmapGroup.clearLayers();
+    const builtLayers: Array<{ zone: any; layer: L.GeoJSON }> = [];
 
     try {
       zones.forEach((zone) => {
@@ -805,11 +1059,11 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
             stroke: true,
             color: zone.color,
             weight: isDark ? 2 : 1.5,
-            opacity: Math.min(0.95, (heatmapSettings?.intensity ?? 0.65) * 1.15),
+            opacity: Math.min(0.95, intensity * 1.15),
             fillColor: zone.color,
             fillOpacity: Math.min(
               0.85,
-              (heatmapSettings?.intensity ?? 0.65) *
+              intensity *
                 (zone.tier === 'tier1' ? 0.75 : zone.tier === 'tier2' ? 0.55 : 0.38)
             ),
             lineJoin: 'round',
@@ -817,7 +1071,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
           onEachFeature: (_, fLayer) => {
             fLayer.on({
               click: (e: L.LeafletMouseEvent) => {
-                onSelectInspectionPoint(e.latlng.lat, e.latlng.lng);
+                onSelectInspectionPointRef.current(e.latlng.lat, e.latlng.lng);
               },
             });
           },
@@ -829,20 +1083,32 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         );
 
         zoneLayer.addTo(heatmapGroup);
+        builtLayers.push({ zone, layer: zoneLayer });
       });
+      heatmapRenderedRef.current = { zones, isDark, layers: builtLayers };
     } catch (err) {
       console.warn('Error rendering heatmap zones:', err);
     }
-  }, [result?.heatmapZones, heatmapSettings?.intensity, hiddenLayers, onSelectInspectionPoint, isDark]);
+  }, [result?.heatmapZones, heatmapSettings?.intensity, isHeatmapHidden, isDark]);
 
   // 6. Render POI Station & Highway Badges & Vector Ramps (Pane: pane-poi_icons)
   useEffect(() => {
+    const currentMap = mapRef.current;
     const poiGroup = poiIconsLayerRef.current;
-    if (!poiGroup || !mapRef.current) return;
+    if (!poiGroup || !currentMap) return;
+
+    if (!poiIconSettings.visible || isPoiHidden) {
+      if (currentMap.hasLayer(poiGroup)) {
+        currentMap.removeLayer(poiGroup);
+      }
+      return;
+    }
+
+    if (!currentMap.hasLayer(poiGroup)) {
+      poiGroup.addTo(currentMap);
+    }
 
     poiGroup.clearLayers();
-
-    if (!poiIconSettings.visible || hiddenLayers.has('poi_icons')) return;
 
     // Collect active target types
     const activeTypes: Array<'ubahn' | 'sbahn' | 'highway'> = [];
@@ -852,20 +1118,23 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
     if (activeTypes.length === 0) return;
 
+    const intersection = result?.intersection;
+    const relevantRampIds = result?.relevantRampIds;
+    const relevantTargetIds = result?.relevantTargetIds;
+
     // Guard: When configured to show only within intersection, do NOT render all items while calculation is pending
-    if (poiIconSettings.onlyWithinIntersection && !result?.intersection) {
+    if (poiIconSettings.onlyWithinIntersection && !intersection) {
       return;
     }
 
-    const currentMap = mapRef.current;
-    const currentZoom = currentMap ? currentMap.getZoom() : 11;
+    const currentZoom = currentMap.getZoom();
     const radiusKm = heatmapSettings?.radiusKm || 1.5;
 
     // Fast BBOX calculation for spatial pre-filtering (< 0.001ms check instead of expensive Turf distance)
     let filterBbox: [number, number, number, number] | null = null;
-    if (poiIconSettings.onlyWithinIntersection && result?.intersection) {
+    if (poiIconSettings.onlyWithinIntersection && intersection) {
       try {
-        const rawBbox = turf.bbox(result.intersection as any);
+        const rawBbox = turfBbox(intersection as any);
         const latMargin = radiusKm / 110.574;
         const midLat = (rawBbox[1] + rawBbox[3]) / 2;
         const lngMargin = radiusKm / (111.320 * Math.max(0.1, Math.cos((midLat * Math.PI) / 180)));
@@ -881,20 +1150,20 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
     }
 
     // Viewport bounds for when onlyWithinIntersection is false (prevents drawing thousands of out-of-screen geometries)
-    const viewportBounds = !poiIconSettings.onlyWithinIntersection && currentMap
+    const viewportBounds = !poiIconSettings.onlyWithinIntersection
       ? currentMap.getBounds().pad(0.25)
       : null;
 
     const isPointVisible = (lng: number, lat: number, id?: string, isRamp = false): boolean => {
       if (poiIconSettings.onlyWithinIntersection) {
-        if (!result?.intersection) return false;
+        if (!intersection) return false;
         // 1. Instant O(1) Web Worker pre-filtered lookup
         if (id) {
-          if (isRamp && result.relevantRampIds) {
-            return result.relevantRampIds.includes(id);
+          if (isRamp && relevantRampIds) {
+            return relevantRampIds.includes(id);
           }
-          if (!isRamp && result.relevantTargetIds) {
-            return result.relevantTargetIds.includes(id);
+          if (!isRamp && relevantTargetIds) {
+            return relevantTargetIds.includes(id);
           }
         }
         // 2. High-speed BBOX rejection
@@ -909,7 +1178,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         }
         // 3. Fast boolean point-in-polygon (no expensive distance loops)
         try {
-          return turf.booleanPointInPolygon(turf.point([lng, lat]), result.intersection as any);
+          return booleanPointInPolygon([lng, lat], intersection as any);
         } catch {
           return false;
         }
@@ -926,12 +1195,15 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
       try {
         const areas = getHighwayAreas();
         areas.forEach((area) => {
-          let centerCoord: [number, number] | null = null;
-          try {
-            const center = turf.center(area as any);
-            centerCoord = center.geometry.coordinates as [number, number];
-          } catch {
-            return;
+          let centerCoord = highwayAreaCenterCache.get(area);
+          if (!centerCoord) {
+            try {
+              const areaCenter = turfCenter(area as any);
+              centerCoord = areaCenter.geometry.coordinates as [number, number];
+              highwayAreaCenterCache.set(area, centerCoord);
+            } catch {
+              return;
+            }
           }
 
           if (!isPointVisible(centerCoord[0], centerCoord[1], area.properties.junctionId, false)) return;
@@ -1016,7 +1288,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
 
           line.on('click', (e) => {
             L.DomEvent.stopPropagation(e);
-            onSelectInspectionPoint(midCoord[1], midCoord[0]);
+            onSelectInspectionPointRef.current(midCoord[1], midCoord[0]);
           });
 
           line.addTo(poiGroup);
@@ -1056,62 +1328,68 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
           { direction: 'top', offset: [0, -8] }
         );
         marker.on('click', () => {
-          onSelectInspectionPoint(target.lat, target.lng);
+          onSelectInspectionPointRef.current(target.lat, target.lng);
         });
         marker.addTo(poiGroup);
       });
     }
   }, [
     poiIconSettings,
-    result,
+    result?.intersection,
+    result?.relevantRampIds,
+    result?.relevantTargetIds,
     heatmapSettings?.radiusKm,
-    hiddenLayers,
-    onSelectInspectionPoint,
+    isPoiHidden,
     highwayVersion,
     isDark,
   ]);
 
-  // 6b. Render Apartment Listings Pins (Pane: pane-apartments)
-  useEffect(() => {
-    const aptGroup = apartmentsLayerRef.current;
-    if (!aptGroup || !mapRef.current) return;
-
-    aptGroup.clearLayers();
-
-    if (!apartmentListings || apartmentListings.length === 0 || hiddenLayers.has('apartments')) {
-      return;
-    }
-
-    // Apply apartment layer filters (intersection bounds, room count, price cap)
-    let filteredListings = apartmentListings;
+  // Memoize filtered apartment listings separately from selection & dark-mode styling
+  const filteredApartments = useMemo(() => {
+    if (!apartmentListings || apartmentListings.length === 0) return EMPTY_APARTMENTS;
+    let filtered = apartmentListings;
     if (activeApartmentFilter.onlyWithinIntersection && (result?.intersection || result?.rawIntersection)) {
-      filteredListings = filterApartmentsInPolygon(
-        filteredListings,
+      filtered = filterApartmentsInPolygon(
+        filtered,
         result.intersection || result.rawIntersection || null
       );
     }
     if (activeApartmentFilter.minRooms && activeApartmentFilter.minRooms > 0) {
-      filteredListings = filteredListings.filter((a) => a.rooms >= activeApartmentFilter.minRooms!);
+      filtered = filtered.filter((a) => a.rooms >= activeApartmentFilter.minRooms!);
     }
     if (activeApartmentFilter.maxPriceWarm && activeApartmentFilter.maxPriceWarm > 0) {
-      filteredListings = filteredListings.filter(
+      filtered = filtered.filter(
         (a) => (a.priceWarm || a.priceCold) <= activeApartmentFilter.maxPriceWarm!
       );
     }
+    return filtered;
+  }, [apartmentListings, activeApartmentFilter, result?.intersection, result?.rawIntersection]);
 
-    filteredListings.forEach((apt) => {
-      const isSelected = selectedApartmentId === apt.id;
-      const markerIcon = createApartmentMarkerIcon(
-        apt.priceWarm || apt.priceCold,
-        isSelected,
-        isDark
-      );
+  // 6b. Render Apartment Listings Pins (Pane: pane-apartments) with marker reuse & O(1) selection updates
+  useEffect(() => {
+    const map = mapRef.current;
+    const aptGroup = apartmentsLayerRef.current;
+    if (!aptGroup || !map) return;
 
-      const marker = L.marker([apt.lat, apt.lng], {
-        icon: markerIcon,
-        pane: 'pane-apartments',
-      });
+    if (filteredApartments.length === 0 || isApartmentsHidden) {
+      if (map.hasLayer(aptGroup)) {
+        map.removeLayer(aptGroup);
+      }
+      if (filteredApartments.length === 0) {
+        aptGroup.clearLayers();
+        aptMarkersRef.current.clear();
+      }
+      return;
+    }
 
+    if (!map.hasLayer(aptGroup)) {
+      aptGroup.addTo(map);
+    }
+
+    const existingMap = aptMarkersRef.current;
+    const activeIds = new Set<string>();
+
+    const buildAptTooltip = (apt: ApartmentListing) => {
       const rentSqm = apt.sizeSqm > 0 ? (apt.priceCold / apt.sizeSqm).toFixed(1) : null;
       const imgHtml = apt.thumbnailUrl
         ? `<div style="width: 100%; height: 75px; border-radius: 8px; overflow: hidden; margin-bottom: 6px; background: #f1f5f9;">
@@ -1119,8 +1397,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
            </div>`
         : '';
 
-      marker.bindTooltip(
-        `<div style="max-width: 220px; font-family: inherit; font-size: 11.5px; padding: 2px;">
+      return `<div style="max-width: 220px; font-family: inherit; font-size: 11.5px; padding: 2px;">
           ${imgHtml}
           <div style="font-weight: 700; color: ${isDark ? '#f1f5f9' : '#0f172a'}; font-size: 12px; line-height: 1.3;">
             ${apt.title}
@@ -1136,47 +1413,109 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
           <div style="margin-top: 4px; font-size: 10px; color: ${isDark ? '#38bdf8' : '#2563eb'}; font-weight: 600;">
             Klicken für Fahrzeit-Details
           </div>
-        </div>`,
-        { direction: 'top', offset: [0, -12], opacity: 0.98 }
+        </div>`;
+    };
+
+    filteredApartments.forEach((apt) => {
+      activeIds.add(apt.id);
+      const isSelected = selectedApartmentId === apt.id;
+      const existing = existingMap.get(apt.id);
+
+      if (existing && existing.apt === apt) {
+        if (existing.isSelected !== isSelected || existing.isDark !== isDark) {
+          existing.marker.setIcon(
+            createApartmentMarkerIcon(apt.priceWarm || apt.priceCold, isSelected, isDark)
+          );
+          existing.isSelected = isSelected;
+          if (existing.isDark !== isDark) {
+            existing.marker.setTooltipContent(buildAptTooltip(apt));
+            existing.isDark = isDark;
+          }
+        }
+        return;
+      }
+
+      if (existing) {
+        aptGroup.removeLayer(existing.marker);
+      }
+
+      const markerIcon = createApartmentMarkerIcon(
+        apt.priceWarm || apt.priceCold,
+        isSelected,
+        isDark
       );
 
+      const marker = L.marker([apt.lat, apt.lng], {
+        icon: markerIcon,
+        pane: 'pane-apartments',
+      });
+
+      marker.bindTooltip(buildAptTooltip(apt), {
+        direction: 'top',
+        offset: [0, -12],
+        opacity: 0.98,
+      });
+
       marker.on('click', () => {
-        if (onSelectApartment) {
-          onSelectApartment(apt);
+        if (onSelectApartmentRef.current) {
+          onSelectApartmentRef.current(apt);
         }
-        onSelectInspectionPoint(apt.lat, apt.lng);
+        onSelectInspectionPointRef.current(apt.lat, apt.lng);
       });
 
       marker.addTo(aptGroup);
+      existingMap.set(apt.id, { marker, apt, isSelected, isDark });
     });
-  }, [
-    apartmentListings,
-    selectedApartmentId,
-    hiddenLayers,
-    activeApartmentFilter,
-    result?.intersection,
-    result?.rawIntersection,
-    onSelectApartment,
-    onSelectInspectionPoint,
-    isDark,
-  ]);
+
+    for (const [id, entry] of existingMap.entries()) {
+      if (!activeIds.has(id)) {
+        aptGroup.removeLayer(entry.marker);
+        existingMap.delete(id);
+      }
+    }
+  }, [filteredApartments, selectedApartmentId, isApartmentsHidden, isDark]);
 
   // 7. Render Rental Choropleth Overlay (Pane: pane-rental)
   useEffect(() => {
+    const map = mapRef.current;
     const rentalGroup = rentalLayerRef.current;
-    if (!rentalGroup || !mapRef.current) return;
+    if (!rentalGroup || !map) return;
+
+    const currentOpacity = rentalSettings?.opacity ?? 0.35;
+    rentalOpacityRef.current = currentOpacity;
+
+    if (!rentalSettings?.enabled || isRentalHidden) {
+      if (map.hasLayer(rentalGroup)) {
+        map.removeLayer(rentalGroup);
+      }
+      return;
+    }
+
+    if (!map.hasLayer(rentalGroup)) {
+      rentalGroup.addTo(map);
+    }
+
+    const regionId = rentalSettings.selectedRegionId || 'munich-mvv';
+
+    // Update opacity in-place without re-parsing the 200 KB district GeoJSON
+    if (
+      rentalStateRef.current &&
+      rentalStateRef.current.regionId === regionId &&
+      rentalStateRef.current.isDark === isDark
+    ) {
+      rentalStateRef.current.layer.setStyle({
+        fillOpacity: currentOpacity,
+      });
+      return;
+    }
 
     rentalGroup.clearLayers();
-
-    if (!rentalSettings?.enabled || hiddenLayers.has('rental')) return;
+    rentalStateRef.current = null;
 
     let isSubscribed = true;
-    const regionId = rentalSettings.selectedRegionId || 'munich-mvv';
 
     loadRentalGeoJson(regionId).then((geojson) => {
       if (!isSubscribed || !geojson || !rentalGroup) return;
-
-      const opacity = rentalSettings.opacity ?? 0.35;
 
       const layer = L.geoJSON(geojson as any, {
         pane: 'pane-rental',
@@ -1188,7 +1527,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
             weight: isDark ? 2 : 1.5,
             opacity: isDark ? 0.95 : 0.85,
             fillColor: color,
-            fillOpacity: opacity,
+            fillOpacity: rentalOpacityRef.current,
             lineJoin: 'round',
           };
         },
@@ -1224,7 +1563,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
               target.setStyle({
                 weight: isDark ? 3 : 2.5,
                 opacity: 1,
-                fillOpacity: Math.min(0.85, opacity + 0.15),
+                fillOpacity: Math.min(0.85, rentalOpacityRef.current + 0.15),
               });
               // NO target.bringToFront() - Keeps Leaflet Pane hierarchy completely intact!
             },
@@ -1233,17 +1572,18 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
               target.setStyle({
                 weight: isDark ? 2 : 1.5,
                 opacity: isDark ? 0.95 : 0.85,
-                fillOpacity: opacity,
+                fillOpacity: rentalOpacityRef.current,
               });
             },
             click: (e: L.LeafletMouseEvent) => {
-              onSelectInspectionPoint(e.latlng.lat, e.latlng.lng);
+              onSelectInspectionPointRef.current(e.latlng.lat, e.latlng.lng);
             },
           });
         },
       });
 
       layer.addTo(rentalGroup);
+      rentalStateRef.current = { regionId, isDark, layer };
     });
 
     return () => {
@@ -1253,34 +1593,38 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
     rentalSettings?.enabled,
     rentalSettings?.opacity,
     rentalSettings?.selectedRegionId,
-    hiddenLayers,
-    onSelectInspectionPoint,
+    isRentalHidden,
     isDark,
   ]);
 
   // Center bounds on visible markers / isochrones
-  const handleFitBounds = () => {
+  const handleFitBounds = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const visibleProfiles = profiles.filter((p) => p.visible);
+    const visibleProfiles = profilesRef.current.filter((p) => p.visible);
     if (visibleProfiles.length === 0) return;
 
     const bounds = L.latLngBounds(visibleProfiles.map((p) => [p.lat, p.lng]));
 
-    if (result?.intersection) {
+    const currentIntersection = resultRef.current?.intersection;
+    if (currentIntersection) {
       try {
-        const tempLayer = L.geoJSON(result.intersection as any);
-        bounds.extend(tempLayer.getBounds());
+        const [minLng, minLat, maxLng, maxLat] = turfBbox(currentIntersection as any);
+        bounds.extend([
+          [minLat, minLng],
+          [maxLat, maxLng],
+        ]);
       } catch (e) {
         console.warn('Could not extend bounds by intersection:', e);
       }
     }
 
     map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
-  };
+  }, []);
 
   const hasIntersection = !!result?.intersection && (result?.intersectionAreaKm2 || 0) > 0;
+  const intersectionFeature = result?.intersection || result?.rawIntersection || null;
 
   return (
     <div className="relative w-full h-full select-none">
@@ -1360,7 +1704,7 @@ export const MapComponent: React.FC<MapComponentProps> = React.memo<MapComponent
         onOpenApartmentManager={onOpenApartmentManager}
         apartmentFilterSettings={activeApartmentFilter}
         onUpdateApartmentFilter={handleUpdateApartmentFilter}
-        intersectionFeature={result?.intersection || result?.rawIntersection || null}
+        intersectionFeature={intersectionFeature}
         isInspectionActive={isInspectionActive}
       />
     </div>

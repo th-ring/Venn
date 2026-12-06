@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   LayerId,
   PoiIconSettings,
@@ -84,7 +84,9 @@ interface LayerManagerPanelProps {
   intersectionFeature?: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon | GeoJSON.GeometryCollection> | null;
 }
 
-export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
+const EMPTY_APARTMENTS: ApartmentListing[] = [];
+
+export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = React.memo(({
   isOpen,
   onClose,
   layerOrder,
@@ -118,7 +120,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
   intersectionAreaKm2,
   showRailwayOverlay = false,
   onToggleRailwayOverlay,
-  apartmentListings = [],
+  apartmentListings = EMPTY_APARTMENTS,
   onOpenApartmentManager,
   apartmentFilterSettings,
   onUpdateApartmentFilter,
@@ -128,11 +130,64 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
 }) => {
   const [expandedLayer, setExpandedLayer] = useState<LayerId | null>('heatmap');
 
-  if (!isOpen) return null;
-
-  const toggleExpand = (id: LayerId) => {
+  const toggleExpand = useCallback((id: LayerId) => {
     setExpandedLayer((prev) => (prev === id ? null : id));
-  };
+  }, []);
+
+  const handleToggleVisibility = useCallback(
+    (id: LayerId) => {
+      if (id === 'intersection') {
+        onToggleIntersectionLayer();
+      } else if (id === 'isochrones') {
+        onToggleIndividualIsochrones();
+      } else if (id === 'rental') {
+        onUpdateRentalOverlay?.({ enabled: !rentalSettings?.enabled });
+      } else if (id === 'poi_icons') {
+        onUpdatePoiIcons({ visible: !poiIconSettings.visible });
+      } else {
+        onToggleLayerVisibility(id);
+      }
+    },
+    [
+      onToggleIntersectionLayer,
+      onToggleIndividualIsochrones,
+      onUpdateRentalOverlay,
+      rentalSettings?.enabled,
+      onUpdatePoiIcons,
+      poiIconSettings.visible,
+      onToggleLayerVisibility,
+    ]
+  );
+
+  // Memoize expensive apartment polygon containment and aggregate stats only while open
+  const insideCount = useMemo(() => {
+    if (!isOpen || apartmentListings.length === 0) return 0;
+    if (!intersectionFeature) return apartmentListings.length;
+    return filterApartmentsInPolygon(apartmentListings, intersectionFeature).length;
+  }, [isOpen, apartmentListings, intersectionFeature]);
+
+  const avgWarmRent = useMemo(() => {
+    if (!isOpen || apartmentListings.length === 0) return null;
+    const sum = apartmentListings.reduce((acc, a) => acc + (a.priceWarm || a.priceCold), 0);
+    return Math.round(sum / apartmentListings.length);
+  }, [isOpen, apartmentListings]);
+
+  const sourceBreakdown = useMemo(() => {
+    if (!isOpen || apartmentListings.length === 0) return [];
+    const counts = new Map<string, number>();
+    for (const apt of apartmentListings) {
+      const src = apt.source || 'custom';
+      counts.set(src, (counts.get(src) || 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [isOpen, apartmentListings]);
+
+  const visibleProfilesCount = useMemo(
+    () => (isOpen ? profiles.filter((p) => p.visible).length : 0),
+    [isOpen, profiles]
+  );
+
+  if (!isOpen) return null;
 
   const getLayerMeta = (id: LayerId) => {
     switch (id) {
@@ -147,16 +202,13 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
       case 'persons':
         return {
           title: 'Referenzorte (Personen-Pins)',
-          subtitle: `${profiles.filter((p) => p.visible).length} von ${profiles.length} Pins sichtbar`,
+          subtitle: `${visibleProfilesCount} von ${profiles.length} Pins sichtbar`,
           icon: Users,
           color: 'text-indigo-600 bg-indigo-50 border-indigo-200',
           canMove: true,
         };
       case 'apartments': {
         const total = apartmentListings.length;
-        const insideCount = intersectionFeature
-          ? filterApartmentsInPolygon(apartmentListings, intersectionFeature).length
-          : total;
         return {
           title: 'Wohnungsangebote (Pins)',
           subtitle:
@@ -272,20 +324,6 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
     if (id === 'rental') return !!rentalSettings?.enabled;
     if (id === 'poi_icons') return poiIconSettings.visible;
     return true;
-  };
-
-  const handleToggleVisibility = (id: LayerId) => {
-    if (id === 'intersection') {
-      onToggleIntersectionLayer();
-    } else if (id === 'isochrones') {
-      onToggleIndividualIsochrones();
-    } else if (id === 'rental') {
-      onUpdateRentalOverlay?.({ enabled: !rentalSettings?.enabled });
-    } else if (id === 'poi_icons') {
-      onUpdatePoiIcons({ visible: !poiIconSettings.visible });
-    } else {
-      onToggleLayerVisibility(id);
-    }
   };
 
   return (
@@ -605,7 +643,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
                             <span>{apartmentListings.length} gesamt</span>
                             {intersectionFeature && (
                               <span className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
-                                ({filterApartmentsInPolygon(apartmentListings, intersectionFeature).length} Treffer)
+                                ({insideCount} Treffer)
                               </span>
                             )}
                           </div>
@@ -613,12 +651,7 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
                         <div>
                           <div className="text-[10px] text-slate-500 dark:text-[#9aa0a6]">Ø Warmmiete</div>
                           <div className="text-xs font-bold text-slate-800 dark:text-[#e3e3e3]">
-                            {apartmentListings.length > 0
-                              ? `${Math.round(
-                                  apartmentListings.reduce((sum, a) => sum + (a.priceWarm || a.priceCold), 0) /
-                                    apartmentListings.length
-                                )} € / Monat`
-                              : '—'}
+                            {avgWarmRent !== null ? `${avgWarmRent} € / Monat` : '—'}
                           </div>
                         </div>
                       </div>
@@ -702,28 +735,23 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
                             Quellen der Angebote
                           </div>
                           <div className="flex flex-wrap gap-1">
-                            {Array.from(new Set(apartmentListings.map((a) => a.source || 'custom'))).map(
-                              (src) => {
-                                const count = apartmentListings.filter(
-                                  (a) => (a.source || 'custom') === src
-                                ).length;
-                                const labels: Record<string, string> = {
-                                  immoscout24: 'ImmoScout24',
-                                  immowelt: 'Immowelt',
-                                  'wg-gesucht': 'WG-Gesucht',
-                                  kleinanzeigen: 'Kleinanzeigen',
-                                  custom: 'Manuell / CSV',
-                                };
-                                return (
-                                  <span
-                                    key={src}
-                                    className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-[#282a2c] text-slate-700 dark:text-[#c4c7c5] border border-slate-200/80 dark:border-[#3c4043]"
-                                  >
-                                    {labels[src] || src}: <strong>{count}</strong>
-                                  </span>
-                                );
-                              }
-                            )}
+                            {sourceBreakdown.map(([src, count]) => {
+                              const labels: Record<string, string> = {
+                                immoscout24: 'ImmoScout24',
+                                immowelt: 'Immowelt',
+                                'wg-gesucht': 'WG-Gesucht',
+                                kleinanzeigen: 'Kleinanzeigen',
+                                custom: 'Manuell / CSV',
+                              };
+                              return (
+                                <span
+                                  key={src}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-[#282a2c] text-slate-700 dark:text-[#c4c7c5] border border-slate-200/80 dark:border-[#3c4043]"
+                                >
+                                  {labels[src] || src}: <strong>{count}</strong>
+                                </span>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -1192,4 +1220,4 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
     </div>
   </>
   );
-};
+});

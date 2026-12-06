@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { PersonProfile } from '../../types';
 import { getProfileLineSignature } from '../../services/mapPatterns';
-import { Info, ChevronDown, ChevronUp, Layers, MousePointerClick } from 'lucide-react';
+import { Info, ChevronDown, Layers, MousePointerClick } from 'lucide-react';
 
 interface MapLegendProps {
   profiles: PersonProfile[];
@@ -16,7 +16,7 @@ interface MapLegendProps {
  * Explains the meaning of reachability zones, line patterns, and the sweetspot intersection
  * to non-expert users in an intuitive, self-descriptive manner.
  */
-export const MapLegend: React.FC<MapLegendProps> = ({
+export const MapLegend: React.FC<MapLegendProps> = React.memo(({
   profiles,
   hasIntersection,
   intersectionAreaKm2,
@@ -25,7 +25,9 @@ export const MapLegend: React.FC<MapLegendProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
 
-  const activeProfiles = profiles.filter((p) => p.visible);
+  const activeProfiles = useMemo(() => profiles.filter((p) => p.visible), [profiles]);
+  const handleOpen = useCallback(() => setIsOpen(true), []);
+  const handleClose = useCallback(() => setIsOpen(false), []);
 
   return (
     <div
@@ -36,7 +38,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
       {!isOpen ? (
         <button
           type="button"
-          onClick={() => setIsOpen(true)}
+          onClick={handleOpen}
           aria-expanded={false}
           aria-label="Kartenlegende öffnen"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 dark:bg-[#1e1f20]/95 backdrop-blur-md shadow-md border border-slate-200/90 dark:border-[#3c4043] text-xs font-semibold text-slate-800 dark:text-[#e3e3e3] hover:bg-slate-50 dark:hover:bg-[#282a2c] transition-all cursor-pointer"
@@ -57,7 +59,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={handleClose}
               aria-label="Kartenlegende schließen"
               className="text-slate-400 hover:text-slate-600 dark:text-[#9aa0a6] dark:hover:text-[#e3e3e3] p-0.5 rounded cursor-pointer"
             >
@@ -121,4 +123,4 @@ export const MapLegend: React.FC<MapLegendProps> = ({
       )}
     </div>
   );
-};
+});

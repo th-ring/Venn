@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { FallbackSuggestion, PersonProfile } from '../../types';
-import { AlertCircle, ArrowRight, Sparkles, Sliders } from 'lucide-react';
+import { AlertCircle, ArrowRight, Sparkles } from 'lucide-react';
 
 interface OnMapEmptyStateProps {
   emptyIntersection: boolean;
@@ -15,16 +15,21 @@ interface OnMapEmptyStateProps {
  * Provides immediate visual feedback and 1-click recovery actions directly on
  * the map when reachability polygons do not intersect (empty state).
  */
-export const OnMapEmptyState: React.FC<OnMapEmptyStateProps> = ({
+export const OnMapEmptyState: React.FC<OnMapEmptyStateProps> = React.memo(({
   emptyIntersection,
   activeProfiles,
   suggestions,
   onApplySuggestion,
-  onOpenSidebar,
+  onOpenSidebar: _onOpenSidebar,
 }) => {
-  if (!emptyIntersection || activeProfiles.length < 2) return null;
-
   const topSuggestion = suggestions && suggestions.length > 0 ? suggestions[0] : null;
+  const handleApplyTop = useCallback(() => {
+    if (topSuggestion) {
+      onApplySuggestion(topSuggestion);
+    }
+  }, [onApplySuggestion, topSuggestion]);
+
+  if (!emptyIntersection || activeProfiles.length < 2) return null;
 
   return (
     <div
@@ -61,7 +66,7 @@ export const OnMapEmptyState: React.FC<OnMapEmptyStateProps> = ({
 
               <button
                 type="button"
-                onClick={() => onApplySuggestion(topSuggestion)}
+                onClick={handleApplyTop}
                 className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white shadow-xs cursor-pointer transition-colors shrink-0"
               >
                 <span>Jetzt anwenden</span>
@@ -73,4 +78,4 @@ export const OnMapEmptyState: React.FC<OnMapEmptyStateProps> = ({
       </div>
     </div>
   );
-};
+});
