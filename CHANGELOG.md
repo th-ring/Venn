@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-06
+
+### Performance
+- **Beschleunigte ÖPNV-Isochronen & Routing-Engine**: Neuer Datensatz-Index, zulässige A*-Heuristik, Bounding-Box-Vorfilterung und exakte Kreisbogen-Vereinigung senken die MVV-Isochronen-Berechnung (30 Min.) von ~882 ms auf ~15 ms und halten alle Transit-SLOs deutlich ein.
+- **Flüssigere Karteninteraktion**: Gecachte Marker-Icons, inkrementelles Diffing von Leaflet-Layern, In-Place-Stilaktualisierungen bei Slider-Anpassungen und dynamisches Nachladen optionaler Karten-Loader vermeiden unnötige Layer-Neubauten.
+- **Reduzierte UI-Re-Renders & entprellte Persistenz**: Stabilisierte Hook-Callbacks, `React.memo` für Listen und Karten, verzögerte Wohnungsfilterung (`useDeferredValue`) sowie entprelltes Schreiben in `localStorage` verhindern Eingaberuckler.
+- **Schlankeres Initial-Bundle**: Lazy-Loading für Inspektionspanel und Warnbanner sowie dediziertes Vendor-Chunk-Splitting reduzieren die initiale Entry-Bundle-Größe.
+
+### Added
+- **Direkte JSON-Texteingabe im Wohnungs-Manager**: Roh-JSON von Wohnungsangeboten kann direkt eingefügt und importiert werden, ohne zuvor eine Datei anzulegen.
+- **Multi-Portal-Auswahl für Wohnungssuche**: Mehrere oder alle Immobilienportale lassen sich gleichzeitig für Deep-Links und die agentische Suche auswählen.
+
+### Fixed
+- **Kompatibilität des Einzelportal-Prompts**: Der Prompt-Generator liefert nun sowohl bei Einzel- als auch bei Mehrfachauswahl von Portalen das korrekte Format.
+
 ## [1.13.0] - 2026-10-03
 
 ### Added
