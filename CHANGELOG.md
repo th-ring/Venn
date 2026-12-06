@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-06
+
+### Added
+- **Tastaturnavigation für Adresssuche & Seitenleiste**: Vollständige Combobox-Steuerung (`Pfeiltasten`, `Enter`, `Escape`) bei der Referenzort-Suche, per Tastatur verstellbare Seitenleistenbreite sowie durchgängiges Schließen von Popovern, Ebenen-Drawer und Inspektionspanel per `Escape`.
+- **Flüssige Eingangsanimationen & Bewegungspräferenz**: GPU-beschleunigte Übergänge für Dialoge, Popover, Karten-Banner und Bottom-Sheets mit automatischer Deaktivierung bei aktivierter System-Einstellung `prefers-reduced-motion`.
+- **Farbige Zeitbudget-Indikatoren & Countdown-Toast**: Profilfarbige Fortschrittsbalken auf den Reisezeit-Reglern, proportionale Budget-Balken je Person im Inspektionspanel sowie ein visueller Countdown mit Hover-/Fokus-Pause im Rückgängig-Hinweis.
+- **Wischgeste für das mobile Inspektions-Sheet**: Auf Mobilgeräten lässt sich das Inspektionspanel direkt per Wischgeste nach unten oder Tipp auf den Griff schließen.
+
+### Changed
+- **Koordinierte Karten-Overlays ohne Überlagerung**: Top-Center-Hinweise sowie die Legenden- und Filterkapseln unten links sind in kollisionsfreien Stapeln zusammengefasst, sodass aufgeklappte Legenden und aktive Filter sich nicht mehr verdecken.
+- **Einheitliches Scrollen im Inspektionspanel**: Verschachtelte Scroll-Bereiche wurden zu einer durchgehenden Scrollfläche mit fixierter Tab-Leiste zusammengeführt; Fahrzeit-Zeilen kennzeichnen aufklappbare Routendetails nun klar per Pfeil-Indikator.
+- **Klarere Hierarchie in Seitenleiste & Ebenen-Manager**: Gruppierte Kopfleisten-Aktionen, eindeutige Icons für Wohngebietsfilter (`Home`) vs. Wohnungsangebote (`Building2`), gedimmte Darstellung ausgeblendeter Profile sowie abgestimmte Dark-Mode-Kontraste für alle neun Ebenen-Badges.
+- **Verbesserte Touch-Ziele & Dokument-Barrierefreiheit**: Größere Bedienflächen (`32–40 px`), korrekte deutsche Sprachauszeichnung (`lang="de"`), freigegebener Viewport-Zoom nach WCAG 1.4.4 sowie adaptive Browser-Titelleistenfarben für Hell- und Dunkelmodus.
+
+### Fixed
+- **Stabilität & Speichersicherheit im Einstellungsdialog**: Korrigierte Hook-Reihenfolge und beseitigte veraltete Zwischenstände beim Schließen per `Escape`, sodass frisch eingegebene API-Schlüssel zuverlässig übernommen werden.
+- **Eindeutige DOM-Anker für Onboarding**: Doppelte Element-IDs in den Zeitsteuerungen sowie irreführende Regionsbezeichnungen bei individuell angepassten Referenzorten wurden behoben.
+
 ## [1.13.1] - 2026-12-06
 
 ### Performance
